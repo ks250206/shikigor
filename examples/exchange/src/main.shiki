@@ -1,0 +1,17 @@
+import shikigor.itx as itx
+import shikigor.wave as w
+import shikigor.ibw as ibw
+import shikigor.packed as p
+
+async fn main() -> Result[Unit, String] effects { Async, FileSystem } {
+  let x = w.Wave {
+    name: "current", shape: [3, 2], real: [1.0, 2.0, 3.0, -1.0, -2.0, -3.0],
+    unit: "mA", note: "測定 A",
+    axes: [w.Axis { step: 0.25, origin: -1.0, unit: "s", .. }, w.Axis { labels: ["run", "A", "B"], .. }], ..
+  }
+  (await ibw.save("current.ibw", x))?
+  let y = await ibw.load("current.ibw")?
+  (await itx.save("current.itx", [y]))?
+  let a = p.Archive { records: [p.folder("run", false)?, p.wave_record(y, false)?, p.Record { kind: 10, .. }], .. }
+  await p.save("run.pxp", a)
+}

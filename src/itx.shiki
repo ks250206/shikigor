@@ -1,0 +1,362 @@
+module itx
+
+import std.fs
+import wave as w
+
+fn separator() -> String { Char.from_int(0).unwrap().to_string() }
+
+// Split outside quotes only. Parenthesized dimensions stay together.
+fn tokens(line: String, header: Bool) -> Result[Array[String], String] {
+  let mut result: Array[String] = []
+  let mut field = ""
+  let mut quote = ""
+  let mut escape = false
+  let mut active = false
+  let mut dims = false
+  for c in line.chars() {
+    let s = c.to_string()
+    if escape {
+      field += match s { "t" => "\t", "r" => "\r", "n" => "\n", "\\" => "\\", "\"" => "\"", "'" => "'", _ => "\\" + s }
+      escape = false
+    } else if quote != "" {
+      if s == quote { quote = "" } else if s == "\\" { escape = true } else { field += s }
+    } else if s == "\"" || s == "'" {
+      quote = s
+      active = true
+    } else if dims {
+      if s == ")" { dims = false }
+      if s != " " && s != "\t" { field += s }
+    } else if header && s == "(" {
+      dims = true
+      field += s
+    } else if s == " " || s == "\t" || s == "," || s == ";" || header && s == "/" {
+      if active { result = result.push(field) }
+      active = s == "/"
+      field = if active { "/" } else { "" }
+      if s == ";" { result = result.push(separator()) }
+    } else {
+      field += s
+      active = true
+    }
+  }
+  if quote != "" || dims {
+    return Err("unterminated quote or dimensions")
+  }
+  if active { result = result.push(field) }
+  Ok(result)
+}
+
+fn number(s: String) -> Result[F64, String] {
+  match s.to_lower() {
+    "nan" => Ok(F64.NAN), "inf" => Ok(F64.INFINITY), "-inf" => Ok(F64.NEG_INFINITY),
+    _ => s.to_f64().ok_or("expected a number: " + s),
+  }
+}
+
+fn decimal(x: F64) -> String {
+  if x.is_nan() {
+    return "NaN"
+  }
+  if x.is_infinite() {
+    return if x < 0.0 { "-Inf" } else { "Inf" }
+  }
+  x.to_string()
+}
+
+struct Header { kind: Int, shape: Array[Int], names: Array[String] }
+
+fn header(line: String) -> Result[Header, String] {
+  let t = tokens(line, true)?
+  if t.is_empty() || t[0].to_upper() != "WAVES" {
+    return Err("expected WAVES")
+  }
+  let mut typed = false
+  let mut base = 2
+  let mut complex = false
+  let mut unsigned = false
+  let mut shape: Array[Int] = []
+  let mut names: Array[String] = []
+  for i in 1..<t.len() {
+    let flag = t[i].to_upper()
+    if flag.starts_with("/N=") {
+      if !shape.is_empty() {
+        return Err("duplicate /N")
+      }
+      let dims = flag.strip_prefix("/N=").unwrap().trim_matches("(").trim_matches(")")
+      for dim in dims.split(",") { shape = shape.push(dim.to_int().ok_or("invalid /N")?) }
+    } else if flag == "/C" { complex = true }
+    else if flag == "/U" { unsigned = true }
+    else if flag.starts_with("/") {
+      if typed {
+        return Err("conflicting WAVES types")
+      }
+      typed = true
+      base = match flag {
+        "/D" => 4, "/S" => 2, "/T" => 0, "/B" => 8, "/W" => 16, "/I" => 32, "/L" => 128,
+        _ => return Err("unsupported WAVES flag " + flag),
+      }
+    } else { names = names.push(t[i]) }
+  }
+  if names.is_empty() || unsigned && base < 8 || complex && (base == 0 || base == 128) {
+    return Err("invalid WAVES declaration")
+  }
+  if unsigned { base += 64 }
+  if complex { base += 1 }
+  Ok(Header { kind: base, shape, names })
+}
+
+// ITX prints rows across columns. IBW stores rows contiguously.
+fn position(i: Int, shape: Array[Int]) -> Int {
+  if shape.len() < 2 {
+    return i
+  }
+  let rows = shape[0]
+  let cols = shape[1]
+  let plane = rows * cols
+  i / plane * plane + i % rows * cols + i / rows % cols
+}
+
+fn block(h: Header, fields: Array[String]) -> Result[Array[w.Wave], String] {
+  let parts = 1 + h.kind % 2
+  let stride = parts * h.names.len()
+  let n = fields.len() / stride
+  let shape = if h.shape.is_empty() { [n] } else { h.shape }
+  if fields.len() % stride != 0 || w.count(shape)? != n {
+    return Err("wrong ITX field count")
+  }
+  let mut out: Array[w.Wave] = []
+  for j in 0..<h.names.len() {
+    let mut real: Array[F64] = []
+    let mut imag: Array[F64] = []
+    let mut text: Array[String] = []
+    let mut signed: Array[Int] = []
+    let mut unsigned: Array[U64] = []
+    for i in 0..<n {
+      let p = position(i, shape) * stride + j * parts
+      let s = fields[p]
+      if h.kind == 0 { text = text.push(s) }
+      else if h.kind == 128 { signed = signed.push(s.to_int().ok_or("invalid signed integer")?) }
+      else if h.kind == 192 { unsigned = unsigned.push(s.to_u64().ok_or("invalid unsigned integer")?) }
+      else {
+        real = real.push(number(s)?)
+        if parts == 2 { imag = imag.push(number(fields[p + 1])?) }
+      }
+    }
+    let mut axes: Array[w.Axis] = []
+    for d in shape { axes = axes.push(w.Axis { .. }) }
+    let x = w.Wave { name: h.names[j], kind: h.kind, shape, axes, real, imag, text, signed, unsigned, .. }
+    w.validate(x)?
+    out = out.push(x)
+  }
+  Ok(out)
+}
+
+fn metadata(xs: Array[w.Wave], t: Array[String]) -> Result[Array[w.Wave], String] {
+  if t.is_empty() {
+    return Ok(xs)
+  }
+  let cmd = t[0].to_lower()
+  let note = cmd == "note" || cmd == "note/k" || cmd == "setformula"
+  let label = cmd == "setdimlabel"
+  let scale = cmd == "setscale" || cmd == "setscale/p" || cmd == "setscale/i"
+  if !note && !label && !scale {
+    return Err("unsupported X command " + cmd)
+  }
+  if note && t.len() != 3 || label && t.len() != 5 || scale && t.len() < 6 {
+    return Err("invalid " + cmd)
+  }
+  let start = if note { 1 } else { if label { 4 } else { 5 } }
+  let stop = if note { 2 } else { t.len() }
+  let mut result = xs
+  for i in start..<stop {
+    let mut found = false
+    for j in 0..<result.len() {
+      let x = result[j]
+      if x.name.to_lower() == t[i].to_lower() {
+        found = true
+        if note {
+          if cmd == "setformula" { result = result.set(j, w.Wave { formula: t[2], ..x }) }
+          else {
+            let prefix = if cmd == "note/k" || x.note.is_empty() { "" } else { x.note + "\r" }
+            result = result.set(j, w.Wave { note: prefix + t[2], ..x })
+          }
+        } else if scale && t[1].to_lower() == "d" {
+          let top = number(t[2])?
+          let bottom = number(t[3])?
+          result = result.set(j, w.Wave { unit: t[4], top, bottom, scaled: top != bottom, ..x })
+        } else {
+          let d = match t[1].to_lower() { "x" => 0, "y" => 1, "z" => 2, "t" => 3, _ => t[1].to_int().unwrap_or(-1) }
+          if d < 0 || d >= x.axes.len() {
+            return Err("unknown axis")
+          }
+          let a = x.axes[d]
+          let mut ax = a
+          if label {
+            let k = t[2].to_int().ok_or("expected label index")?
+            if k < -1 || k >= x.shape[d] {
+              return Err("invalid label index")
+            }
+            let mut labels = a.labels
+            while labels.len() <= k + 1 { labels = labels.push("") }
+            ax = w.Axis { labels: labels.set(k + 1, t[3]), ..a }
+          } else {
+            let origin = number(t[2])?
+            let end = number(t[3])?
+            let div = if cmd == "setscale/i" { x.shape[d] - 1 } else { x.shape[d] }
+            let step = if cmd == "setscale/p" { end } else { if div > 0 { (end - origin) / div.to_f64() } else { 1.0 } }
+            ax = w.Axis { origin, step, unit: t[4], ..a }
+          }
+          result = result.set(j, w.Wave { axes: x.axes.set(d, ax), ..x })
+        }
+      }
+    }
+    if !found {
+      return Err("unknown wave " + t[i])
+    }
+  }
+  Ok(result)
+}
+
+pub fn decode(source: String) -> Result[Array[w.Wave], String] {
+  if source.contains(separator()) {
+    return Err("NUL in ITX")
+  }
+  let lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+  let mut result: Array[w.Wave] = []
+  let mut names: Array[String] = []
+  let mut state = 0
+  let mut h = Header { kind: 2, shape: [], names: [] }
+  let mut fields: Array[String] = []
+  for raw in lines {
+    let line = raw.trim()
+    if !line.is_empty() && !line.starts_with("//") {
+      let upper = line.to_upper()
+      if state == 0 {
+        if upper != "IGOR" && upper != "﻿IGOR" {
+          return Err("missing IGOR signature")
+        }
+        state = 1
+      } else if state == 2 {
+        if upper != "BEGIN" {
+          return Err("expected BEGIN")
+        }
+        state = 3
+      } else if state == 3 {
+        if upper == "END" {
+          result = result.concat(block(h, fields)?)
+          fields = []
+          state = 1
+        } else {
+          for field in tokens(line, false)? { fields = fields.push(field) }
+        }
+      } else if upper.starts_with("X") {
+        let rest = line.substring(1, line.len()).unwrap()
+        let mut cmd: Array[String] = []
+        for part in tokens(rest, false)?.push(separator()) {
+          if part == separator() {
+            result = metadata(result, cmd)?
+            cmd = []
+          } else if part.starts_with("/") && cmd.len() == 1 {
+            cmd = [cmd[0] + part]
+          } else { cmd = cmd.push(part) }
+        }
+      } else {
+        h = header(line)?
+        for name in h.names {
+          if names.contains(name.to_lower()) {
+            return Err("duplicate wave name")
+          }
+          names = names.push(name.to_lower())
+        }
+        state = 2
+      }
+    }
+  }
+  if state != 1 || result.is_empty() {
+    return Err("incomplete ITX file")
+  }
+  Ok(result)
+}
+
+fn quoted(s: String) -> String {
+  "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t") + "\""
+}
+
+fn identifier(s: String) -> Result[String, String] {
+  if s.contains("'") || s.contains("\r") || s.contains("\n") || s.contains("\\") || s == ";" || s.starts_with("/") {
+    return Err("unsupported Igor identifier")
+  }
+  Ok("'" + s + "'")
+}
+
+fn flags(kind: Int) -> String {
+  let mut s = if kind % 2 == 1 { "/C" } else { "" }
+  let mut base = kind - kind % 2
+  if base == 192 || base >= 64 && base < 128 {
+    s += "/U"
+    base -= 64
+  }
+  s + match base { 0 => "/T", 2 => "/S", 4 => "/D", 8 => "/B", 16 => "/W", 32 => "/I", _ => "/L" }
+}
+
+pub fn encode(xs: Array[w.Wave]) -> Result[String, String] {
+  if xs.is_empty() {
+    return Err("no waves")
+  }
+  let mut out = "IGOR\n"
+  let mut names: Array[String] = []
+  for x in xs {
+    w.validate(x)?
+    let name = identifier(x.name)?
+    if names.contains(name.to_lower()) {
+      return Err("duplicate wave name")
+    }
+    names = names.push(name.to_lower())
+    let mut dims: Array[String] = []
+    for n in x.shape { dims = dims.push(n.to_string()) }
+    out += "WAVES" + flags(x.kind) + "/N=(" + dims.join(",") + ") " + name + "\nBEGIN\n"
+    let cols = if x.shape.len() > 1 { x.shape[1] } else { 1 }
+    let n = w.count(x.shape)?
+    for i in 0..<n {
+      let plane = x.shape[0] * cols
+      let j = i / plane * plane + i % cols * x.shape[0] + i / cols % x.shape[0]
+      if x.kind == 0 { out += quoted(x.text[j]) }
+      else if x.kind == 128 { out += x.signed[j].to_string() }
+      else if x.kind == 192 { out += x.unsigned[j].to_string() }
+      else {
+        out += decimal(x.real[j])
+        if x.kind % 2 == 1 { out += "\t" + decimal(x.imag[j]) }
+      }
+      if (i + 1) % cols == 0 { out += "\n" } else { out += "\t" }
+      if (i + 1) % plane == 0 {
+        out += "\n"
+        if x.shape.len() == 4 && (i + 1) % (plane * x.shape[2]) == 0 { out += "\n" }
+      }
+    }
+    out += "END\n"
+    let range = if x.scaled { decimal(x.top) + "," + decimal(x.bottom) } else { "0,0" }
+    out += "X SetScale d," + range + "," + quoted(x.unit) + "," + name + "\n"
+    let keys = ["x", "y", "z", "t"]
+    for d in 0..<x.shape.len() {
+      let a = w.axis(x, d)
+      out += "X SetScale/P " + keys[d] + "," + decimal(a.origin) + "," + decimal(a.step) + "," + quoted(a.unit) + "," + name + "\n"
+      for k in 0..<a.labels.len() {
+        out += "X SetDimLabel " + d.to_string() + "," + (k - 1).to_string() + "," + identifier(a.labels[k])? + "," + name + "\n"
+      }
+    }
+    if x.formula != "" { out += "X SetFormula " + name + "," + quoted(x.formula) + "\n" }
+    if x.note != "" { out += "X Note " + name + "," + quoted(x.note) + "\n" }
+  }
+  if out.contains(separator()) {
+    return Err("NUL in ITX")
+  }
+  Ok(out)
+}
+
+pub async fn load(path: String) -> Result[Array[w.Wave], String] effects { Async, FileSystem } {
+  decode(await fs.read_text(path)?)
+}
+
+pub async fn save(path: String, xs: Array[w.Wave]) -> Result[Unit, String] effects { Async, FileSystem } {
+  await fs.write_text(path, encode(xs)?)
+}

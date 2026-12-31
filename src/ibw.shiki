@@ -1,0 +1,327 @@
+module ibw
+
+import std.bytes
+import document
+import std.fs
+import wave as w
+import binary as b
+
+fn checksum(data: Array[Int], n: Int, big: Bool) -> Int {
+  let mut total = 0
+  for i in 0..<n / 2 { total += b.uint(data, i * 2, 2, big) }
+  total % 65536
+}
+
+fn values(data: Array[Int], start: Int, length: Int, base: w.Wave, indices: Array[Int], big: Bool, encoding: String) -> Result[w.Wave, String] {
+  let n = w.count(base.shape)?
+  let kind = base.kind
+  let size = w.width(kind)?
+  let mut real: Array[F64] = []
+  let mut imag: Array[F64] = []
+  let mut text: Array[String] = []
+  if kind == 128 || kind == 192 {
+    if length != n * 8 || !indices.is_empty() {
+      return Err("invalid 64-bit payload size")
+    }
+    let mut signed: Array[Int] = []
+    let mut unsigned: Array[U64] = []
+    for i in 0..<n {
+      let p = start + i * 8
+      if kind == 128 {
+        let raw = b.cut(data, p, 8)
+        let value = if big { bytes.i64_from_be(raw)? } else { bytes.i64_from_le(raw)? }
+        signed = signed.push(value)
+      } else {
+        let hi = b.uint(data, if big { p } else { p + 4 }, 4, big).to_u64().unwrap()
+        let lo = b.uint(data, if big { p + 4 } else { p }, 4, big).to_u64().unwrap()
+        unsigned = unsigned.push(hi * 4294967296u64 + lo)
+      }
+    }
+    return Ok(w.Wave { signed, unsigned, ..base })
+  }
+  if kind == 0 {
+    if indices.len() != n * 4 {
+      return Err("invalid text index size")
+    }
+    let mut prev = 0
+    for i in 0..<n {
+      let end = b.uint(indices, i * 4, 4, big)
+      if end < prev || end > length {
+        return Err("invalid text offset")
+      }
+      text = text.push(document.decode(b.cut(data, start + prev, end - prev), encoding)?)
+      prev = end
+    }
+    if prev != length {
+      return Err("unreferenced text data")
+    }
+  } else {
+    let stride = size * (1 + kind % 2)
+    if length != n * stride || !indices.is_empty() {
+      return Err("invalid numeric payload size")
+    }
+    for i in 0..<n {
+      let p = start + i * stride
+      real = real.push(b.number(data, p, kind, size, big)?)
+      if kind % 2 == 1 { imag = imag.push(b.number(data, p + size, kind, size, big)?) }
+    }
+  }
+  Ok(w.Wave { real, imag, text, ..base })
+}
+
+fn legacy(a: Array[Int], v: Int, big: Bool, encoding: String) -> Result[w.Wave, String] {
+  let h = if v == 1 { 8 } else { if v == 2 { 16 } else { 20 } }
+  if a.len() < h + 126 {
+    return Err("short legacy header")
+  }
+  if checksum(a, h + 126, big) != 0 {
+    return Err("legacy checksum mismatch")
+  }
+  let size = b.uint(a, 2, 4, big)
+  let notes = if v >= 2 { b.uint(a, 6, 4, big) } else { 0 }
+  let formulas = if v == 3 { b.uint(a, 10, 4, big) } else { 0 }
+  if size < 126 || h + size + notes + formulas > a.len() {
+    return Err("invalid legacy sizes")
+  }
+  let n = b.uint(a, h + 42, 4, big)
+  let ax = w.Axis { step: b.number(a, h + 48, 4, 8, big)?, origin: b.number(a, h + 56, 4, 8, big)?, unit: b.string(a, h + 38, 4, encoding)?, .. }
+  let base = w.Wave {
+    name: b.string(a, h + 6, 20, encoding)?, shape: [n], kind: b.uint(a, h, 2, big),
+    unit: b.string(a, h + 34, 4, encoding)?, axes: [ax],
+    scaled: b.uint(a, h + 68, 2, big) != 0, top: b.number(a, h + 70, 4, 8, big)?, bottom: b.number(a, h + 78, 4, 8, big)?,
+    created: b.uint(a, h + 96, 4, big), modified: b.uint(a, h + 102, 4, big),
+    note: b.string(a, h + size, notes, encoding)?, formula: b.string(a, h + size + notes, formulas, encoding)?, ..
+  }
+  // Igor 2 omitted samples for dependent waves. Never fabricate values.
+  if v == 3 && size == 126 && formulas > 0 && n > 0 {
+    return Ok(base)
+  }
+  values(a, h + 110, size - 126, base, [], big, encoding)
+}
+
+pub fn decode(a: Array[Int]) -> Result[w.Wave, String] {
+  decode_with(a, "utf-8")
+}
+
+pub fn decode_with(a: Array[Int], encoding: String) -> Result[w.Wave, String] {
+  b.check(a)?
+  if a.len() < 2 {
+    return Err("missing IBW version")
+  }
+  let big = a[0] == 0
+  let v = b.uint(a, 0, 2, big)
+  if v >= 1 && v <= 3 {
+    return legacy(a, v, big, encoding)
+  }
+  if v != 5 && v != 7 {
+    return Err("unsupported IBW version")
+  }
+  if a.len() < 384 {
+    return Err("short IBW header")
+  }
+  if checksum(a, 384, big) != 0 {
+    return Err("IBW checksum mismatch")
+  }
+  let size = b.uint(a, 4, 4, big)
+  if size < 320 || size + 64 > a.len() {
+    return Err("invalid wfmSize")
+  }
+  let mut pos = 64 + size
+  let mut blocks: Array[Array[Int]] = []
+  for i in 0..<14 {
+    let n = b.uint(a, 8 + i * 4, 4, big)
+    if n > a.len() - pos {
+      return Err("short optional section " + i.to_string())
+    }
+    blocks = blocks.push(b.cut(a, pos, n))
+    pos += n
+  }
+  let mut shape: Array[Int] = []
+  let mut axes: Array[w.Axis] = []
+  for d in 0..<4 {
+    let n = b.uint(a, 132 + d * 4, 4, big)
+    if n != 0 || d == 0 {
+      if d != shape.len() {
+        return Err("non-contiguous dimensions")
+      }
+      shape = shape.push(n)
+      let ext = blocks[3 + d]
+      let unit = if ext.is_empty() { b.string(a, 216 + d * 4, 4, encoding)? } else { b.string(ext, 0, ext.len(), encoding)? }
+      let raw = blocks[7 + d]
+      if raw.len() % 32 != 0 || raw.len() / 32 > n + 1 {
+        return Err("invalid dimension labels")
+      }
+      let mut labels: Array[String] = []
+      for i in 0..<raw.len() / 32 { labels = labels.push(b.string(raw, i * 32, 32, encoding)?) }
+      axes = axes.push(w.Axis { step: b.number(a, 148 + d * 8, 4, 8, big)?, origin: b.number(a, 180 + d * 8, 4, 8, big)?, unit, labels })
+    }
+  }
+  if w.count(shape)? != b.uint(a, 76, 4, big) {
+    return Err("npnts does not match dimensions")
+  }
+  let name = if v == 7 && !blocks[12].is_empty() { document.decode(blocks[12], encoding)? } else { b.string(a, 92, 32, encoding)? }
+  let unit = if blocks[2].is_empty() { b.string(a, 212, 4, encoding)? } else { b.string(blocks[2], 0, blocks[2].len(), encoding)? }
+  let base = w.Wave {
+    name, shape, axes, unit, kind: b.uint(a, 80, 2, big),
+    created: b.uint(a, 68, 4, big), modified: b.uint(a, 72, 4, big),
+    scaled: b.uint(a, 232, 2, big) != 0, top: b.number(a, 236, 4, 8, big)?, bottom: b.number(a, 244, 4, 8, big)?,
+    formula: b.string(blocks[0], 0, blocks[0].len(), encoding)?, note: document.decode(blocks[1], encoding)?, ..
+  }
+  values(a, 384, size - 320, base, blocks[11], big, encoding)
+}
+
+fn payload(x: w.Wave, big: Bool) -> Result[Array[Int], String] {
+  let size = w.width(x.kind)?
+  let mut out: Array[Int] = []
+  for v in x.signed {
+    let raw = if big { bytes.i64_to_be(v) } else { bytes.i64_to_le(v) }
+    for byte in raw { out = out.push(byte) }
+  }
+  for v in x.unsigned {
+    let lo = b.word((v % 4294967296u64).to_int().unwrap(), 4, big)
+    let hi = b.word((v / 4294967296u64).to_int().unwrap(), 4, big)
+    let raw = if big { hi.concat(lo) } else { lo.concat(hi) }
+    for byte in raw { out = out.push(byte) }
+  }
+  for i in 0..<x.real.len() {
+    for byte in b.pack(x.real[i], x.kind, size, big)? { out = out.push(byte) }
+    if x.kind % 2 == 1 {
+      for byte in b.pack(x.imag[i], x.kind, size, big)? { out = out.push(byte) }
+    }
+  }
+  Ok(out)
+}
+
+pub fn encode_order(x: w.Wave, big: Bool) -> Result[Array[Int], String] {
+  encode_order_with(x, big, "utf-8")
+}
+
+pub fn encode_order_with(x: w.Wave, big: Bool, encoding: String) -> Result[Array[Int], String] {
+  w.validate(x)?
+  let n = w.count(x.shape)?
+  let mut data = payload(x, big)?
+  let mut indices: Array[Int] = []
+  for s in x.text {
+    for byte in document.encode(s, encoding)? { data = data.push(byte) }
+    for byte in b.word(data.len(), 4, big) { indices = indices.push(byte) }
+  }
+  if data.len() > 2147483327 || indices.len() > 2147483647 {
+    return Err("wave too large")
+  }
+  let raw = document.encode(x.name, encoding)?
+  if raw.contains(0) || raw.len() > 255 {
+    return Err("invalid wave name")
+  }
+  let long = raw.len() > 31
+  let version = if long { 7 } else { 5 }
+  let name = if long { ":wave name too long:" } else { x.name }
+  let mut formula = document.encode(x.formula, encoding)?
+  if formula.contains(0) {
+    return Err("embedded NUL in formula")
+  }
+  if !formula.is_empty() { formula = formula.push(0) }
+  let mut blocks = [formula, document.encode(x.note, encoding)?]
+  let mut units: Array[Int] = []
+  for i in 0..<5 {
+    let s = if i == 0 { x.unit } else { w.axis(x, i - 1).unit }
+    let u = document.encode(s, encoding)?
+    if u.contains(0) {
+      return Err("embedded NUL in unit")
+    }
+    if u.len() > 3 {
+      units = units.concat(b.zeros(4))
+      blocks = blocks.push(u)
+    } else {
+      units = units.concat(b.fixed(s, 4, encoding)?)
+      blocks = blocks.push([])
+    }
+  }
+  for d in 0..<4 {
+    let mut labels: Array[Int] = []
+    for label in w.axis(x, d).labels {
+      for byte in b.fixed(label, 32, encoding)? { labels = labels.push(byte) }
+    }
+    blocks = blocks.push(labels)
+  }
+  blocks = blocks.push(indices)
+  if long { blocks = blocks.push(raw) } else { blocks = blocks.push([]) }
+  blocks = blocks.push([])
+  let mut h = b.word(version, 2, big).concat([0, 0]).concat(b.word(320 + data.len(), 4, big))
+  for block in blocks { h = h.concat(b.word(block.len(), 4, big)) }
+  h = h.concat(b.zeros(4))
+  for stamp in [x.created, x.modified, n] {
+    if stamp < 0 || stamp > 4294967295 {
+      return Err("invalid timestamp")
+    }
+    h = h.concat(b.word(stamp, 4, big))
+  }
+  h = h.concat(b.word(x.kind, 2, big)).concat(b.zeros(8)).concat(b.word(1, 2, big))
+  h = h.concat(b.fixed(name, 32, encoding)?).concat(b.zeros(8))
+  for d in 0..<4 {
+    let dim = if d < x.shape.len() { x.shape[d] } else { 0 }
+    h = h.concat(b.word(dim, 4, big))
+  }
+  for d in 0..<4 { h = h.concat(b.pack(w.axis(x, d).step, 4, 8, big)?) }
+  for d in 0..<4 { h = h.concat(b.pack(w.axis(x, d).origin, 4, 8, big)?) }
+  let flag = if x.scaled { 1 } else { 0 }
+  h = h.concat(units).concat(b.word(flag, 2, big)).concat([0, 0])
+  h = h.concat(b.pack(x.top, 4, 8, big)?).concat(b.pack(x.bottom, 4, 8, big)?).concat(b.zeros(132))
+  let sum = b.word(-checksum(h, 384, big), 2, big)
+  h = h.set(2, sum[0]).set(3, sum[1])
+  let mut out = h.concat(data)
+  for block in blocks { out = out.concat(block) }
+  Ok(out)
+}
+
+pub fn encode(x: w.Wave) -> Result[Array[Int], String] { encode_order(x, false) }
+
+pub async fn load(path: String) -> Result[w.Wave, String] effects { Async, FileSystem } {
+  decode(await fs.read_bytes(path)?)
+}
+
+pub async fn save(path: String, x: w.Wave) -> Result[Unit, String] effects { Async, FileSystem } {
+  await fs.write_bytes(path, encode(x)?)
+}
+
+// TN003 BinHeader1/2/3 + WaveHeader2. Its checksum includes 16 bytes
+// starting at wData, so calculate it only after appending the padding.
+pub fn encode_legacy(x: w.Wave, v: Int, big: Bool) -> Result[Array[Int], String] {
+  encode_legacy_with(x, v, big, "utf-8")
+}
+
+pub fn encode_legacy_with(x: w.Wave, v: Int, big: Bool, encoding: String) -> Result[Array[Int], String] {
+  if v < 1 || v > 3 || x.shape.len() != 1 || x.kind == 0 || x.kind >= 128 || !w.axis(x, 0).labels.is_empty() {
+    return Err("legacy IBW requires a one-dimensional numeric wave without labels")
+  }
+  if v < 3 && x.formula != "" || v == 1 && x.note != "" {
+    return Err("unsupported legacy metadata")
+  }
+  let deferred = v == 3 && x.formula != "" && x.real.is_empty() && x.shape[0] > 0
+  if deferred { w.validate(w.Wave { shape: [0], ..x })? } else { w.validate(x)? }
+  let n = w.count(x.shape)?
+  let data = payload(x, big)?
+  let note = document.encode(x.note, encoding)?
+  let mut formula = document.encode(x.formula, encoding)?
+  if note.contains(0) || formula.contains(0) {
+    return Err("embedded NUL in legacy metadata")
+  }
+  if !formula.is_empty() { formula = formula.push(0) }
+  let mut h = b.word(v, 2, big).concat(b.word(data.len() + 126, 4, big))
+  if v > 1 { h = h.concat(b.word(note.len(), 4, big)) }
+  if v == 3 { h = h.concat(b.word(formula.len(), 4, big)) }
+  if v > 1 { h = h.concat(b.zeros(4)) }
+  let check = h.len()
+  h = h.concat([0, 0]).concat(b.word(x.kind, 2, big)).concat(b.zeros(4))
+  let ax = w.axis(x, 0)
+  h = h.concat(b.fixed(x.name, 20, encoding)?).concat(b.zeros(8)).concat(b.fixed(x.unit, 4, encoding)?).concat(b.fixed(ax.unit, 4, encoding)?)
+  h = h.concat(b.word(n, 4, big)).concat([0, 0]).concat(b.pack(ax.step, 4, 8, big)?).concat(b.pack(ax.origin, 4, 8, big)?)
+  let flag = if x.scaled { 1 } else { 0 }
+  h = h.concat(b.zeros(4)).concat(b.word(flag, 2, big)).concat(b.pack(x.top, 4, 8, big)?).concat(b.pack(x.bottom, 4, 8, big)?)
+  if x.created < 0 || x.created > 4294967295 || x.modified < 0 || x.modified > 4294967295 {
+    return Err("invalid timestamp")
+  }
+  h = h.concat(b.zeros(10)).concat(b.word(x.created, 4, big)).concat([0, 0]).concat(b.word(x.modified, 4, big)).concat(b.zeros(4))
+  let out = h.concat(data).concat(b.zeros(16)).concat(note).concat(formula)
+  let sum = b.word(-checksum(out, check + 128, big), 2, big)
+  Ok(out.set(check, sum[0]).set(check + 1, sum[1]))
+}

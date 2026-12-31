@@ -1,0 +1,21 @@
+import shikigor.ibw as ibw
+import shikigor.itx as itx
+import std.bytes
+
+fn convert(input: String, binary: Bool) -> Result[String, String] {
+  if binary {
+    let x = ibw.decode(bytes.from_base64(input)?)?
+    return itx.encode([x])
+  }
+  let xs = itx.decode(input)?
+  if xs.len() != 1 {
+    return Err("IBW requires one wave")
+  }
+  bytes.base64(ibw.encode(xs[0])?)
+}
+
+pub fn exchange(input: String, binary: Bool) -> String {
+  match convert(input, binary) { Ok(s) => s, Err(e) => "!" + e }
+}
+
+fn main() {}

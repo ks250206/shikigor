@@ -1,0 +1,8 @@
+target/
+site/
+__pycache__/
+examples/exchange/*.ibw
+examples/exchange/*.itx
+examples/exchange/*.pxp
+.shiki*/
+docs/assets/shiki.mjs*

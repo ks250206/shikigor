@@ -1,0 +1,122 @@
+module packed
+
+import binary as b
+import ibw
+import wave as w
+import std.bytes
+import std.fs
+
+pub struct Record {
+  pub kind: Int, pub version: Int = 0, pub superseded: Bool = false,
+  pub data: Array[Int] = [],
+}
+
+pub struct Archive { pub big: Bool = false, pub records: Array[Record] }
+pub struct Entry { pub folders: Array[String], pub index: Int, pub value: w.Wave }
+
+pub fn decode_order(a: Array[Int], big: Bool) -> Result[Archive, String] {
+  b.check(a)?
+  let mut records: Array[Record] = []
+  let mut p = 0
+  while p < a.len() {
+    if a.len() - p < 8 {
+      return Err("truncated packed header")
+    }
+    let tag = b.uint(a, p, 2, big)
+    let version = b.uint(a, p + 2, 2, big)
+    let n = b.uint(a, p + 4, 4, big)
+    if n > 2147483647 || n > a.len() - p - 8 {
+      return Err("invalid packed record length")
+    }
+    records = records.push(Record { kind: tag % 32768, version, superseded: tag >= 32768, data: b.cut(a, p + 8, n) })
+    p += 8 + n
+  }
+  Ok(Archive { big, records })
+}
+
+pub fn decode(a: Array[Int]) -> Result[Archive, String] {
+  if a.len() < 8 {
+    return Err("missing packed header")
+  }
+  let big = a[0] == 0 || a[0] == 128 && a[1] != 0
+  let result = decode_order(a, big)
+  if result.is_ok() {
+    return result
+  }
+  decode_order(a, !big)
+}
+
+pub fn encode(archive: Archive) -> Result[Array[Int], String] {
+  let mut a: Array[Int] = []
+  let big = archive.big
+  for r in archive.records {
+    if r.kind < 0 || r.kind >= 32768 || r.version < 0 || r.version > 65535 || r.data.len() > 2147483647 {
+      return Err("invalid packed record")
+    }
+    b.check(r.data)?
+    let flag = if r.superseded { 32768 } else { 0 }
+    for byte in b.word(r.kind + flag, 2, big) { a = a.push(byte) }
+    for byte in b.word(r.version, 2, big) { a = a.push(byte) }
+    for byte in b.word(r.data.len(), 4, big) { a = a.push(byte) }
+    for byte in r.data { a = a.push(byte) }
+  }
+  Ok(a)
+}
+
+pub fn folder(name: String, big: Bool) -> Result[Record, String] {
+  let raw = bytes.utf8(name)?
+  if raw.is_empty() || raw.contains(0) {
+    return Err("invalid folder name")
+  }
+  if raw.len() < 32 {
+    return Ok(Record { kind: 9, data: b.fixed(name, 32, "utf-8")?, .. })
+  }
+  Ok(Record { kind: 101, data: b.word(raw.len(), 4, big).concat(raw), .. })
+}
+
+pub fn wave_record(x: w.Wave, big: Bool) -> Result[Record, String] {
+  Ok(Record { kind: 3, data: ibw.encode_order(x, big)?, .. })
+}
+
+pub fn waves(archive: Archive) -> Result[Array[Entry], String] {
+  waves_with(archive, "utf-8")
+}
+
+pub fn waves_with(archive: Archive, encoding: String) -> Result[Array[Entry], String] {
+  let mut folders: Array[String] = []
+  let mut entries: Array[Entry] = []
+  for i in 0..<archive.records.len() {
+    let r = archive.records[i]
+    if !r.superseded {
+      let a = r.data
+      if r.kind == 9 { folders = folders.push(b.string(a, 0, a.len(), encoding)?) }
+      if r.kind == 101 {
+        if a.len() < 4 || b.uint(a, 0, 4, archive.big) != a.len() - 4 {
+          return Err("invalid long folder")
+        }
+        folders = folders.push(b.string(a, 4, a.len() - 4, encoding)?)
+      }
+      if r.kind == 10 {
+        if folders.is_empty() {
+          return Err("unmatched folder end")
+        }
+        folders = folders.take(folders.len() - 1)
+      }
+      if r.kind == 3 {
+        entries = entries.push(Entry { folders, index: i, value: ibw.decode_with(a, encoding)? })
+      }
+    }
+  }
+  if !folders.is_empty() {
+    return Err("unclosed folder")
+  }
+  Ok(entries)
+}
+
+pub async fn load(path: String) -> Result[Archive, String] effects { Async, FileSystem } {
+  decode(await fs.read_bytes(path)?)
+}
+
+pub async fn save(path: String, archive: Archive) -> Result[Unit, String] effects { Async, FileSystem } {
+  await fs.write_bytes(path, encode(archive)?)
+}

@@ -1,0 +1,95 @@
+module binary
+
+import std.bytes
+import document
+
+pub fn check(b: Array[Int]) -> Result[Unit, String] {
+  for v in b { if v < 0 || v > 255 {
+    return Err("invalid byte")
+  }
+  }
+  Ok(())
+}
+
+// Internal primitives. Callers establish record bounds first.
+pub fn cut(b: Array[Int], p: Int, size: Int) -> Array[Int] {
+  b.slice(p, p + size).unwrap()
+}
+
+pub fn uint(b: Array[Int], p: Int, n: Int, big: Bool) -> Int {
+  let mut v = 0
+  for i in 0..<n {
+    let j = if big { i } else { n - 1 - i }
+    v = v * 256 + b[p + j]
+  }
+  v
+}
+
+pub fn word(x: Int, n: Int, big: Bool) -> Array[Int] {
+  let mut v = x
+  let mut b: Array[Int] = []
+  for i in 0..<n {
+    b = b.push(v.rem_euclid(256))
+    v = v.div_euclid(256)
+  }
+  if big { b.reverse() } else { b }
+}
+
+pub fn number(b: Array[Int], p: Int, kind: Int, size: Int, big: Bool) -> Result[F64, String] {
+  if kind < 4 {
+    let a = cut(b, p, 4)
+    if big {
+      return bytes.f32_from_be(a)
+    }
+    return bytes.f32_from_le(a)
+  }
+  if kind < 8 {
+    let a = cut(b, p, 8)
+    if big {
+      return bytes.f64_from_be(a)
+    }
+    return bytes.f64_from_le(a)
+  }
+  let v = uint(b, p, size, big)
+  let modulus = 256.pow(size)
+  if kind < 64 && v >= modulus / 2 {
+    return Ok((v - modulus).to_f64())
+  }
+  Ok(v.to_f64())
+}
+
+pub fn pack(x: F64, kind: Int, size: Int, big: Bool) -> Result[Array[Int], String] {
+  if kind < 4 {
+    if big {
+      return bytes.f32_to_be(x)
+    }
+    return bytes.f32_to_le(x)
+  }
+  if kind < 8 {
+    if big {
+      return bytes.f64_to_be(x)
+    }
+    return bytes.f64_to_le(x)
+  }
+  Ok(word(x.to_int().unwrap(), size, big))
+}
+
+pub fn string(b: Array[Int], p: Int, n: Int, encoding: String) -> Result[String, String] {
+  let mut end = p
+  while end < p + n && b[end] != 0 { end += 1 }
+  document.decode(cut(b, p, end - p), encoding)
+}
+
+pub fn zeros(n: Int) -> Array[Int] {
+  let mut b: Array[Int] = []
+  for i in 0..<n { b = b.push(0) }
+  b
+}
+
+pub fn fixed(s: String, n: Int, encoding: String) -> Result[Array[Int], String] {
+  let b = document.encode(s, encoding)?
+  if b.len() >= n || b.contains(0) {
+    return Err("invalid fixed-width field: " + s)
+  }
+  Ok(b.concat(zeros(n - b.len())))
+}

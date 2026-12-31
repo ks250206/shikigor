@@ -1,0 +1,11 @@
+.md-typeset h1{color:#123d42;font-weight:720;letter-spacing:-.03em}
+.md-typeset h2{font-weight:650}
+.md-typeset code{border-radius:.2rem}
+.md-typeset table:not([class]) th{background:#e8f5f1;color:#114843}
+#converter{border:1px solid #c4ddda;padding:1rem;border-radius:.6rem;background:#f4faf8}
+#converter textarea{display:block;resize:vertical;width:100%;margin:.5rem 0 1rem;font: .73rem/1.6 var(--md-code-font-family);background:white;padding:.75rem;border:1px solid #a6c6c1;border-radius:.3rem;white-space:pre;overflow:auto}
+#converter input{max-width:100%;font-size:.72rem}
+#converter button,#converter a{font-size:.74rem;padding:.4rem .65rem;border-radius:.3rem;margin:.15rem;cursor:pointer}
+#converter output{display:block;color:#145650;font-size:.74rem;margin-top:.6rem;overflow-wrap:anywhere}
+#converter output[data-error=true]{color:#ad322c}
+#converter [hidden]{display:none}

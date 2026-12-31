@@ -1,0 +1,145 @@
+module variables
+
+import binary as b
+import document
+
+// The payload of packed record 1 has its own version, independent of
+// the record header. Preserve system values separately from named ones.
+pub struct Variable {
+  pub name: String, pub kind: Int = 4,
+  pub real: F64 = 0.0, pub imag: F64 = 0.0,
+  pub text: String = "", pub formula: String = "",
+}
+pub struct Table {
+  pub version: Int = 2, pub system: Array[F64] = [], pub items: Array[Variable] = [],
+}
+
+pub fn decode(a: Array[Int], big: Bool) -> Result[Table, String] {
+  decode_with(a, big, "utf-8")
+}
+
+pub fn decode_with(a: Array[Int], big: Bool, encoding: String) -> Result[Table, String] {
+  b.check(a)?
+  if a.len() < 8 {
+    return Err("truncated variable header")
+  }
+  let version = b.uint(a, 0, 2, big)
+  if version != 1 && version != 2 {
+    return Err("unknown variable version")
+  }
+  let mut p = if version == 1 { 8 } else { 12 }
+  if a.len() < p {
+    return Err("truncated variable header")
+  }
+  let mut system: Array[F64] = []
+  let mut items: Array[Variable] = []
+  let groups = p / 2
+  for g in 1..<groups {
+    let count = b.uint(a, 2 * g, 2, big)
+    for i in 0..<count {
+      if g == 1 {
+        if p + 4 > a.len() {
+          return Err("truncated system variable")
+        }
+        system = system.push(b.number(a, p, 2, 4, big)?)
+        p += 4
+      } else {
+        if p + 34 > a.len() {
+          return Err("truncated variable")
+        }
+        let name = b.string(a, p, 32, encoding)?
+        if g == 3 {
+          let size = version * 2
+          if p + 32 + size > a.len() {
+            return Err("truncated length")
+          }
+          let n = b.uint(a, p + 32, size, big)
+          p += 32 + size
+          if n > a.len() - p {
+            return Err("truncated string")
+          }
+          items = items.push(Variable { name, kind: 0, text: document.decode(b.cut(a, p, n), encoding)?, .. })
+          p += n
+        } else {
+          if p + 56 > a.len() {
+            return Err("truncated number")
+          }
+          let kind = if g == 5 { 0 } else { b.uint(a, p + 34, 2, big) }
+          let real = b.number(a, p + 36, 4, 8, big)?
+          let imag = b.number(a, p + 44, 4, 8, big)?
+          p += 56
+          let mut formula = ""
+          if g > 3 {
+            if p + 2 > a.len() {
+              return Err("missing formula size")
+            }
+            let n = b.uint(a, p, 2, big)
+            p += 2
+            if n > a.len() - p {
+              return Err("truncated formula")
+            }
+            formula = b.string(a, p, n, encoding)?
+            p += n
+          }
+          items = items.push(Variable { name, kind, real, imag, formula, .. })
+        }
+      }
+    }
+  }
+  if p != a.len() {
+    return Err("unexpected trailing variable bytes")
+  }
+  Ok(Table { version, system, items })
+}
+
+pub fn encode(t: Table, big: Bool) -> Result[Array[Int], String] {
+  encode_with(t, big, "utf-8")
+}
+
+pub fn encode_with(t: Table, big: Bool, encoding: String) -> Result[Array[Int], String] {
+  if t.version != 1 && t.version != 2 {
+    return Err("unknown variable version")
+  }
+  let mut counts = [t.system.len(), 0, 0, 0, 0]
+  let mut out: Array[Int] = []
+  for x in t.system { out = out.concat(b.pack(x, 2, 4, big)?) }
+  for group in 1..<5 {
+    for x in t.items {
+      let base = if x.kind == 0 { 2 } else { 1 }
+      let g = if x.formula.is_empty() { base } else { base + 2 }
+      if group == g {
+        if x.name.is_empty() || x.kind < 0 || x.kind > 65535 || g != 2 && !x.text.is_empty() {
+          return Err("invalid variable")
+        }
+        counts = counts.set(g, counts[g] + 1)
+        out = out.concat(b.fixed(x.name, 32, encoding)?)
+        if g == 2 {
+          let raw = document.encode(x.text, encoding)?
+          if t.version == 1 && raw.len() > 32767 {
+            return Err("variable too long")
+          }
+          out = out.concat(b.word(raw.len(), t.version * 2, big)).concat(raw)
+        } else {
+          let tag = if g == 4 { 0 } else { 1 }
+          out = out.concat(b.word(tag, 2, big)).concat(b.word(x.kind, 2, big))
+          out = out.concat(b.pack(x.real, 4, 8, big)?).concat(b.pack(x.imag, 4, 8, big)?).concat(b.zeros(4))
+          if g > 2 {
+            let raw = document.encode(x.formula, encoding)?.push(0)
+            if t.version == 1 || raw.len() > 32767 {
+              return Err("invalid dependency")
+            }
+            out = out.concat(b.word(raw.len(), 2, big)).concat(raw)
+          }
+        }
+      }
+    }
+  }
+  let mut header = b.word(t.version, 2, big)
+  for n in counts.take(1 + t.version * 2) {
+    if n > 32767 {
+      return Err("too many variables")
+    }
+    header = header.concat(b.word(n, 2, big))
+  }
+  Ok(header.concat(out))
+}

@@ -1,0 +1,32 @@
+site_name: shikigor 公式ガイド
+site_description: Shiki で Igor Pro の Wave と実験ファイルを読み書きする
+site_url: https://ks250206.github.io/shikigor/
+repo_url: https://github.com/ks250206/shikigor
+repo_name: ks250206/shikigor
+theme:
+  name: material
+  language: ja
+  palette:
+    primary: teal
+    accent: deep orange
+  font: false
+  features:
+    - content.code.copy
+    - navigation.footer
+nav:
+  - はじめに: index.md
+  - ブラウザで変換: convert.md
+  - Wave と IBW: binary.md
+  - ITX と文字コード: text.md
+  - 実験ファイルと変数: packed.md
+  - API と検証範囲: reference.md
+markdown_extensions:
+  - attr_list
+  - tables
+  - pymdownx.superfences
+  - pymdownx.highlight
+plugins:
+  - search:
+      lang: ja
+extra_css:
+  - assets/guide.css

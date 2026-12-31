@@ -1,0 +1,33 @@
+import shikigor.itx as t
+import shikigor.wave as w
+
+@test fn matrix() {
+  let x = w.Wave { name: "a b", shape: [2, 3], real: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], note: "試験\r\n\"x,y\"; ok", .. }
+  let s = t.encode([x]).unwrap()
+  let y = t.decode(s).unwrap()[0]
+  assert y.real == x.real
+  assert y.note == x.note
+}
+
+@test fn columns() {
+  let s = "IGOR\rWAVES/D a,b\rBEGIN\r1 3\r2 NaN\rEND\rX SetScale /P x,-1,0.5,\"s\",a,b; SetScale d,0,0,\"V\",a\rX SetDimLabel 0,0,'start',a"
+  let xs = t.decode(s).unwrap()
+  assert xs[0].real == [1.0, 2.0]
+  assert xs[0].unit == "V" && xs[0].axes[0].labels == ["", "start"]
+  assert xs[1].real[1].is_nan() && xs[1].axes[0].origin == -1.0
+}
+
+@test fn mix() {
+  let a = w.Wave { name: "text", kind: 0, shape: [3], text: ["", "a\tb", ";"], .. }
+  let b = w.Wave { name: "complex", kind: 5, shape: [2], real: [1.0, -1.0], imag: [2.0, 3.0], .. }
+  let c = w.Wave { name: "u", kind: 192, shape: [1], unsigned: [18446744073709551615u64], .. }
+  let xs = t.decode(t.encode([a, b, c]).unwrap()).unwrap()
+  assert xs[0].text == a.text && xs[1].imag == b.imag && xs[2].unsigned == c.unsigned
+}
+
+@test fn errors() {
+  assert t.decode("IGOR\nWAVES/N=(2,3) x\nBEGIN\n1\nEND").is_err()
+  assert t.decode("IGOR\nWAVES/T x\nBEGIN\n\"unclosed\nEND").is_err()
+  assert t.decode("IGOR\nWAVES/D x\nBEGIN\n1\nEND\nX Display x").is_err()
+  assert t.decode("IGOR\nWAVES/C x\nBEGIN\n1\nEND").is_err()
+}

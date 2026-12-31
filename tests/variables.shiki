@@ -1,0 +1,25 @@
+import shikigor.variables as v
+import shikigor.document as d
+
+@test fn variables() {
+  for big in [true, false] {
+    let t = v.Table { system: [1.0], items: [
+      v.Variable { name: "gain", real: 2.0, .. },
+      v.Variable { name: "id", kind: 0, text: "測定", .. },
+      v.Variable { name: "twice", formula: "2*gain", .. },
+    ], ..
+    }
+    let raw = v.encode(t, big).unwrap()
+    let y = v.decode(raw, big).unwrap()
+    assert y.items[1].text == "測定"
+    assert y.items[2].formula == "2*gain"
+    assert v.decode(raw.take(raw.len() - 1), big).is_err()
+  }
+}
+
+@test fn japanese() {
+  let s = "日本\r"
+  assert d.encode(s, "Shift_JIS") == Ok([147, 250, 150, 123, 13])
+  assert d.decode([147, 250, 150, 123, 13], "Shift_JIS") == Ok(s)
+  assert d.decode([147], "Shift_JIS").is_err()
+}

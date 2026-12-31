@@ -1,0 +1,24 @@
+import shikigor.wave as w
+import shikigor.packed as p
+
+@test fn archive() {
+  for big in [true, false] {
+    let x = w.series("run", [2.5, 3.0])
+    let name = "Experiment with a very long folder name"
+    let a = p.Archive { big, records: [
+      p.folder(name, big).unwrap(),
+      p.Record { kind: 243, version: 7, data: [0, 1, 254], .. },
+      p.Record { kind: 3, superseded: true, .. },
+      p.wave_record(x, big).unwrap(), p.Record { kind: 10, .. }
+    ]
+    }
+    let raw = p.encode(a).unwrap()
+    let decoded = p.decode(raw).unwrap()
+    assert p.encode(decoded) == Ok(raw)
+    let entries = p.waves(decoded).unwrap()
+    assert entries.len() == 1
+    assert entries[0].folders == [name]
+    assert entries[0].value.real == x.real
+    assert p.decode(raw.take(raw.len() - 1)).is_err()
+  }
+}

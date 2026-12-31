@@ -1,0 +1,15 @@
+IGOR
+WAVES/D/N=(3,2) 'current'
+BEGIN
+1	-1
+2	-2
+3	-3
+
+END
+X SetScale d,0,0,"mA",'current'
+X SetScale/P x,-1,0.25,"s",'current'
+X SetScale/P y,0,1,"",'current'
+X SetDimLabel 1,-1,'run','current'
+X SetDimLabel 1,0,'A','current'
+X SetDimLabel 1,1,'B','current'
+X Note 'current',"測定 A"

@@ -1,0 +1,118 @@
+module wave
+
+// Igor dimension zero varies fastest. labels[0] describes the whole axis.
+pub struct Axis {
+  pub step: F64 = 1.0, pub origin: F64 = 0.0,
+  pub unit: String = "", pub labels: Array[String] = [],
+}
+
+pub struct Wave {
+  pub name: String, pub shape: Array[Int],
+  pub kind: Int = 4, pub real: Array[F64] = [], pub imag: Array[F64] = [],
+  pub signed: Array[Int] = [], pub unsigned: Array[U64] = [],
+  pub text: Array[String] = [], pub axes: Array[Axis] = [],
+  pub unit: String = "", pub note: String = "", pub formula: String = "",
+  pub created: Int = 0, pub modified: Int = 0,
+  pub scaled: Bool = false, pub top: F64 = 0.0, pub bottom: F64 = 0.0,
+}
+
+pub fn series(name: String, data: Array[F64]) -> Wave {
+  Wave { name, shape: [data.len()], real: data, .. }
+}
+
+pub fn axis(w: Wave, d: Int) -> Axis {
+  if d >= 0 && d < w.axes.len() { w.axes[d] } else { Axis { .. } }
+}
+
+pub fn count(shape: Array[Int]) -> Result[Int, String] {
+  if shape.len() < 1 || shape.len() > 4 {
+    return Err("expected 1 to 4 dimensions")
+  }
+  let mut n = 1
+  for size in shape {
+    if size < 0 || size > 2147483647 || size == 0 && shape.len() != 1 {
+      return Err("invalid dimension")
+    }
+    n *= size
+    if n > 2147483647 {
+      return Err("too many points")
+    }
+  }
+  Ok(n)
+}
+
+pub fn index(shape: Array[Int], coords: Array[Int]) -> Result[Int, String] {
+  let n = count(shape)?
+  if coords.len() != shape.len() {
+    return Err("rank mismatch")
+  }
+  let mut i = 0
+  let mut stride = 1
+  for d in 0..<shape.len() {
+    if coords[d] < 0 || coords[d] >= shape[d] {
+      return Err("coordinate out of range")
+    }
+    i += stride * coords[d]
+    stride *= shape[d]
+  }
+  Ok(i)
+}
+
+pub fn width(kind: Int) -> Result[Int, String] {
+  if kind == 0 {
+    return Ok(0)
+  }
+  if kind == 128 || kind == 192 {
+    return Ok(8)
+  }
+  let base = kind - kind % 2
+  match base {
+    2 => Ok(4), 4 => Ok(8), 8 => Ok(1), 16 => Ok(2), 32 => Ok(4),
+    72 => Ok(1), 80 => Ok(2), 96 => Ok(4),
+    _ => Err("unsupported Igor wave type " + kind.to_string()),
+  }
+}
+
+pub fn validate(w: Wave) -> Result[Unit, String] {
+  let n = count(w.shape)?
+  let size = width(w.kind)?
+  if w.name.is_empty() || w.axes.len() > w.shape.len() {
+    return Err("missing name or excess axes")
+  }
+  for d in 0..<w.axes.len() {
+    if w.axes[d].labels.len() > w.shape[d] + 1 {
+      return Err("excess axis labels")
+    }
+  }
+  if w.kind == 128 || w.kind == 192 {
+    let actual = if w.kind == 128 { w.signed.len() } else { w.unsigned.len() }
+    if actual != n || w.signed.len() + w.unsigned.len() != n || !w.real.is_empty() || !w.imag.is_empty() || !w.text.is_empty() {
+      return Err("64-bit point count mismatch")
+    }
+    return Ok(())
+  }
+  if !w.signed.is_empty() || !w.unsigned.is_empty() {
+    return Err("unexpected 64-bit values")
+  }
+  if w.kind == 0 {
+    if w.text.len() != n || !w.real.is_empty() || !w.imag.is_empty() {
+      return Err("text point count mismatch")
+    }
+  } else {
+    if !w.text.is_empty() || w.real.len() != n || w.imag.len() != n * (w.kind % 2) {
+      return Err("numeric point count mismatch")
+    }
+    if w.kind >= 8 {
+      let modulus = 256.pow(size)
+      let lo = if w.kind >= 64 { 0 } else { -(modulus / 2) }
+      for part in [w.real, w.imag] {
+        for x in part {
+          if !x.is_finite() || x < lo.to_f64() || x >= (lo + modulus).to_f64() || x != x.trunc() {
+            return Err("value outside integer wave type")
+          }
+        }
+      }
+    }
+  }
+  Ok(())
+}
