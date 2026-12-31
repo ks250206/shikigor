@@ -1,0 +1,59 @@
+name: Package release files
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Build and smoke-test the optional Python CLI
+        run: |
+          python -m pip wheel --no-deps . -w dist
+          test -f "dist/shikigor-${TAG#v}-py3-none-any.whl"
+          python -m pip install dist/*.whl
+          test "v$(shikigor --version)" = "$TAG"
+          shikigor validate docs/samples/lab.pxp
+          shikigor unpack docs/samples/lab.pxp parts
+          shikigor pack parts rebuilt.pxp
+          cmp docs/samples/lab.pxp rebuilt.pxp
+          cp docs/samples/lab.pxp dist/
+          cd dist
+          sha256sum *.whl lab.pxp > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist/
+  publish:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Attach wheel, demo and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release upload "$TAG" ./*.whl ./lab.pxp ./SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"
