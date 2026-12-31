@@ -3,6 +3,7 @@
 import math
 import struct
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -174,6 +175,7 @@ class Record:
     offset: int
     length: int
     folders: tuple
+    endian: str
     wave: dict | None = None
     error: str = ""
 
@@ -203,7 +205,9 @@ def records(path, encoding="utf-8", recover=False, endian=None):
                     return
                 raise ValueError(f"invalid record length at {p}")
             kind = tag & 32767
-            r = Record(index, kind, v, bool(tag & 32768), p + 8, length, tuple(folders))
+            r = Record(
+                index, kind, v, bool(tag & 32768), p + 8, length, tuple(folders), endian
+            )
             if not r.superseded:
                 try:
                     if kind == 3:
@@ -245,3 +249,65 @@ def copy_range(source, dest, offset, length):
             chunk = exact(source, min(length, 1024 * 1024))
             f.write(chunk)
             length -= len(chunk)
+
+
+def unpack(src, dst, encoding):
+    """Save every record including obsolete, unknown and template records."""
+    import json
+
+    dst.mkdir()
+    manifest = []
+    with src.open("rb") as f:
+        for r in records(src, encoding):
+            f.seek(r.offset - 8)
+            head = exact(f, 8)
+            ext = "ibw" if r.wave else {4: "recreation", 5: "ipf"}.get(r.kind, "bin")
+            name = f"{r.index:06}.{ext}"
+            copy_range(f, dst / name, r.offset, r.length)
+            manifest.append(
+                {
+                    "file": name,
+                    "header": head.hex(),
+                    "kind": r.kind,
+                    "version": r.version,
+                    "folders": r.folders,
+                    "superseded": r.superseded,
+                }
+            )
+    with (dst / "records.json").open("x") as out:
+        json.dump({"endian": r.endian, "records": manifest}, out, indent=2)
+    return {"records": len(manifest)}
+
+
+def pack(src, dst, encoding):
+    """Rebuild lengths from the edited payloads and keep all other header bits."""
+    import json
+    import shutil
+    import tempfile
+
+    manifest = json.loads((src / "records.json").read_text())
+    endian = manifest["endian"]
+    if endian not in ["<", ">"]:
+        raise ValueError("invalid byte order")
+    with tempfile.TemporaryDirectory(dir=dst.parent) as d:
+        temp = Path(d) / "packed"
+        with temp.open("xb") as out:
+            for r in manifest["records"]:
+                name = r["file"]
+                if (
+                    Path(name).name != name
+                    or (src / name).is_symlink()
+                    or not (src / name).is_file()
+                ):
+                    raise ValueError("invalid record path")
+                size = (src / name).stat().st_size
+                head = bytes.fromhex(r["header"])
+                if len(head) != 8 or size > 2147483647:
+                    raise ValueError("invalid record")
+                out.write(head[:4] + struct.pack(endian + "I", size))
+                with (src / name).open("rb") as f:
+                    shutil.copyfileobj(f, out)
+        count = sum(1 for _ in records(temp, encoding, endian=endian))
+        with temp.open("rb") as f:
+            copy_range(f, dst, 0, temp.stat().st_size)
+    return {"records": count}

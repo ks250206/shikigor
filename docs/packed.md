@@ -62,3 +62,23 @@ for r in archive.records {
 ## 復元の範囲
 
 サンプルの PXP はフォルダと Wave の最小レコード列です。Igor Pro の画面やグラフを含む実験全体の再現は保証しません。レコードを編集しても他のレコード内の参照、依存式、グラフ設定は自動更新されません。生データを維持するには、変更しないレコードを再構築せずにそのまま渡してください。
+
+## 実験を分解して再構築する
+
+[拡張 CLI](large.md) の unpack は PXP または PXT に含まれるすべてのレコードを取り出し、順序とヘッダを records.json に記録します。pack はデータ長を計算し直して組み立てます。
+
+~~~sh
+shikigor unpack docs/samples/lab.pxp parts
+shikigor pack parts rebuilt.pxp
+shikigor validate rebuilt.pxp
+~~~
+
+再作成手順は .recreation、プロシージャは .ipf として取り出します。未知の設定や置換済みレコードも残ります。外部サンプル 4 件の無編集での再構築はバイト単位で照合しています。編集した内容と他レコードの整合性は自動では修正しません。
+
+## IPF と再作成手順
+
+`import shikigor.procedure as proc` として `proc.parse(text)` は元の source、includes、関数やウィンドウの items、その他の commands を返します。`proc.scripts(archive, "latin1")` は有効な種別 4・5 を抽出します。items の declaration と body に Timer、Graph、Table、Layout などの再作成命令が含まれることがあります。
+
+CLI の info では Window 宣言に含まれる Display、AppendToGraph、Edit、NewLayout、SetAxis などを位置付きで列挙します。これらは静的な解析結果です。条件コンパイルの評価、マクロの実行、Igor Pro の画面の再現は行いません。
+
+.ifn は書式付きノートブック、.ihf はヘルプです。info はテキストのトピック候補、NUL を含むファイルでは可読な文字列断片を抽出します。書式の構造解析や編集には対応しません。参照先の原本は bundle でバイト単位でコピーできます。

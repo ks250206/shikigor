@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 import numpy as np
 from hypothesis import given, settings, strategies as st
-from shikigor_cli.binary import header, array, write_wave, records
+from shikigor_cli.binary import header, array, write_wave, records, pack, unpack
 from shikigor_cli.convert import convert
 
 root = Path(__file__).resolve().parents[1]
@@ -86,4 +86,7 @@ with tempfile.TemporaryDirectory() as tmp:
             header(f)
         for f in fixtures.glob("*.px*"):
             assert list(records(f))
+            unpack(f, d / f.stem, "utf-8")
+            pack(d / f.stem, d / f.name, "utf-8")
+            assert f.read_bytes() == (d / f.name).read_bytes()
 print("CLI and 60 randomized array cases OK")

@@ -47,8 +47,19 @@ node tests/web.mjs
 ~~~
 
 - Shiki のテストではバイト順、型、軸、境界値、文字コード、破損データの拒否を確認します。
-- Python のテストでは [igor2](https://github.com/AFM-analysis/igor2) で出力した IBW と PXP を読み戻し、[igorwriter](https://pypi.org/project/igorwriter/) が出力した IBW と ITX の配列順を比較します。
+- Python のテストでは [igor2](https://github.com/AFM-analysis/igor2) で shikigor の出力した IBW と PXP を読み戻し、[igorwriter](https://pypi.org/project/igorwriter/) が出力した IBW と ITX の配列順を比較します。
 - [CI](https://github.com/ks250206/shikigor/actions) では [igor2 の外部サンプル](https://github.com/AFM-analysis/igor2/tree/3221bf014fa95790231f4843db37e85304ac437c/tests/data) も利用します。WaveMetrics TN003 由来のデータ、Igor Pro 5 の実験例、Igor Pro 8 の長い名前、PXT などを含みます。手元ではこのディレクトリを環境変数 IGOR_FIXTURES に指定して Python テストを実行できます。
 - ブラウザ用の JavaScript は同じ Shiki コードからビルドし、掲載した IBW と ITX の相互変換結果を照合します。
 
 本ガイドは shikigor プロジェクトの公式ガイドです。Igor Pro は WaveMetrics の製品です。
+
+## 0.2 の追加テスト
+
+- [OS 別テスト](https://github.com/ks250206/shikigor/actions/workflows/platforms.yml) は macOS arm64 と Windows x86_64、Pages ジョブは Linux x86_64 が対象です。
+- tests/targets.py では Interpreter・Native の PXP 部分読み込みと、WASM の通常入出力を実行します。生成物をサンプルの IBW と照合します。
+- tests/cli.py はランダムに選んだ 60 通りの型と形状で数値 Wave の往復とチェックサム異常を検証します。tests/pages.py は Chromium で実際に変換、抽出、ダウンロードを操作します。
+- Shiki 本体に [U64 のバイト変換](https://github.com/ks250206/shiki-lang/issues/1230) と [WASI の位置指定読み込み](https://github.com/ks250206/shiki-lang/issues/1231) を提案しました。
+
+### Igor Pro での確認用ファイル
+
+[検査用プロシージャ](samples/check.ipf) は実機試験用の未確認コードです。新しい実験に [current.ibw](samples/current.ibw) を読み込み、プロシージャを追加して `ShikigorCheck(current)` を実行する想定です。別の新規実験で [current.itx](samples/current.itx) にも同じ検査を行います。検査項目は形状、スケール、単位、ラベル、6 点の値です。再保存した IBW の値とメタデータは shikigor で再度確認してください。

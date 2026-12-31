@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .binary import array, copy_range, exact, header, records
+from .binary import array, copy_range, exact, header, pack, records, unpack
 from .convert import convert, load, plot
 from .scripts import bundle, outline, script
 
@@ -73,6 +73,8 @@ def main():
         "extract",
         "repair",
         "bundle",
+        "pack",
+        "unpack",
         "convert",
         "plot",
         "diff",
@@ -106,6 +108,10 @@ def main():
             result = {"structure": "ok"}
         elif cmd in ("repair", "extract"):
             result = extract(src, dst, encoding, args.index, cmd == "repair")
+        elif cmd == "pack":
+            result = pack(src, dst, encoding)
+        elif cmd == "unpack":
+            result = unpack(src, dst, encoding)
         elif cmd == "bundle":
             result = bundle(src, dst, encoding)
         elif cmd == "convert":

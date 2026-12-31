@@ -35,6 +35,7 @@ function convert(input, binary) {
     link.hidden = false;
     report("変換しました。出力 " + blob.size.toLocaleString("ja-JP") + " バイト");
   };
+  worker.postMessage({input, binary});
 }
 file.onchange = async () => {
   const f = file.files[0];

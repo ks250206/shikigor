@@ -75,3 +75,15 @@ await ibw.save("output.ibw", y)
 ~~~
 
 IBW の再出力はデータモデルからヘッダとチェックサムを作り直します。未解釈の拡張領域、古い画像、内部ポインタ、末尾のバイトは保持しません。完全な原本は別途保管してください。
+
+## 拡張情報を保持して編集する
+
+元の IBW バイト列を持っている場合は、部分編集を使うと未知の領域も残ります。
+
+~~~text
+let raw = ibw.encode(w.series("sensor", [1.0, 2.0]))?
+let annotated = ibw.replace_note(raw, "run=12", "utf-8")?
+let changed = ibw.replace_values(annotated, w.series("sensor", [1.1, 2.1]))?
+~~~
+
+replace_note は v2・3・5・7 の注記、長さ、チェックサムを更新します。replace_values は同じ型・形状の数値領域を置き換えます。渡した Wave の名前や注記は反映しません。旧形式ではチェックサムも更新します。元の依存式も残るため、再計算で点の値が変わる可能性があります。構造や文字コードが既知のファイルに使用してください。

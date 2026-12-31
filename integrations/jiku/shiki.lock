@@ -29,7 +29,7 @@
       "name": "shikigor",
       "version": "0.2.0",
       "source": "path",
-      "sha256": "bb52f8b52d5e5e57056a72986aca360b241573225c84e5ef91f6858977e6e877",
+      "sha256": "cede9922d084f8703af36a0eda8e05cec7456276d86c8a4c6f4c35b8c8da55f3",
       "license": null,
       "effects": [
         "Async",

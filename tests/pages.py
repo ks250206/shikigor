@@ -1,5 +1,6 @@
 """Headless end-to-end regression test for the built static site."""
 
+import os
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,7 +14,7 @@ server = ThreadingHTTPServer(
 Thread(target=server.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{server.server_port}"
 with sync_playwright() as pw:
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
     page = browser.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -34,6 +35,8 @@ with sync_playwright() as pw:
     assert raw.value.path().read_bytes() == binary
     page.goto(url + "/convert/")
     page.locator("#converter button").first.click()
+    expect(page.locator("#converter output")).to_contain_text("変換しました")
+    expect(page.locator("#converter a")).to_be_visible()
     with page.expect_download() as out:
         page.locator("#converter a").click()
     assert out.value.path().read_bytes() == binary

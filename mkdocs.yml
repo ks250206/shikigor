@@ -16,12 +16,14 @@ theme:
 nav:
   - はじめに: index.md
   - Wave ビューア: viewer.md
+  - Wave 操作と科学計算: analysis.md
   - 大規模データと CLI: large.md
   - ブラウザで変換: convert.md
   - Wave と IBW: binary.md
   - ITX と文字コード: text.md
   - 実験ファイルと変数: packed.md
   - API と検証範囲: reference.md
+  - English guide: en.md
 markdown_extensions:
   - attr_list
   - tables

@@ -58,3 +58,7 @@ async fn main() -> Result[Unit, String] effects { Async, FileSystem } {
 ~~~
 
 文字コードの指定は `utf-8`、`shift_jis`、`windows-1252`、`latin1` です。自動推測はしません。日本語の古い IBW には `ibw.decode_with(raw, "shift_jis")`、出力には `ibw.encode_order_with(x, false, "shift_jis")` を使います。1 ファイルの中で文字コードが混在するケースには対応していません。
+
+## 未対応の X 命令を残す
+
+`itx.inspect(source)` は未対応の X 命令がある行を commands に記録し、元の文字列 source と解析した waves を返します。厳密な変換には decode を使います。inspect でも、未知の WAVES 型や対応する命令の引数が不正な場合は失敗します。/O は新しい名前の宣言時に受け付けますが、重複名での上書きはしません。X Note/K で注記を消去できます。waves を再エンコードしても未対応の命令は復元されません。

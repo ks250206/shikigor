@@ -415,3 +415,30 @@ pub fn numeric_block(h: Header, data: Array[Int]) -> Result[w.Wave, String] {
   let base = w.Wave { name: h.name, kind: h.kind, shape: [data.len() / stride], .. }
   values(data, 0, data.len(), base, [], h.big, "utf-8")
 }
+
+// Change just the sample area. Require the same type and shape so that
+// axis labels, extension blocks, formulas and private fields stay in place.
+pub fn replace_values(raw: Array[Int], x: w.Wave) -> Result[Array[Int], String] {
+  b.check(raw)?
+  let h = header(raw)?
+  w.validate(x)?
+  if h.kind == 0 || h.kind != x.kind || h.shape != x.shape || h.start + h.length > raw.len() {
+    return Err("expected matching numeric type and shape")
+  }
+  let data = payload(x, h.big)?
+  if data.len() != h.length {
+    return Err("sample size mismatch")
+  }
+  let end = h.start + h.length
+  let mut out = raw.take(h.start).concat(data).concat(b.cut(raw, end, raw.len() - end))
+  if h.version < 5 {
+    let at = h.start - 112
+    if raw.len() < h.start + 16 {
+      return Err("missing legacy padding")
+    }
+    out = out.set(at, 0).set(at + 1, 0)
+    let sum = b.word(-checksum(out, h.start + 16, h.big), 2, h.big)
+    out = out.set(at, sum[0]).set(at + 1, sum[1])
+  }
+  Ok(out)
+}

@@ -21,3 +21,18 @@ import shikigor.wave as w
     }
   }
 }
+
+@test fn sample_patch() {
+  for big in [true, false] {
+    let x = w.series("measured", [1.25, -2.0, 3.0])
+    let y = w.series("ignored", [4.0, 5.0, 6.0])
+    for v in [1, 2, 3, 5] {
+      let a = if v == 5 { ibw.encode_order(x, big).unwrap() } else { ibw.encode_legacy(x, v, big).unwrap() }
+      let raw = a.concat([254, 0, 128])
+      let edited = ibw.replace_values(raw, y).unwrap()
+      let decoded = ibw.decode(edited).unwrap()
+      assert decoded.real == y.real && decoded.name == x.name
+      assert ibw.replace_values(edited, x) == Ok(raw)
+    }
+  }
+}
