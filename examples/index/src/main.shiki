@@ -1,0 +1,28 @@
+import std.io
+import shikigor.stream as s
+
+async fn check(r: FileReader) -> Result[Unit, String] effects { Async, FileSystem } {
+  let spans = await s.index(r, false)?
+  if spans.len() != 3 {
+    return Err("expected three records")
+  }
+  let x = await s.points(r, spans[1].offset, 2, 2)?
+  if x.real != [3.0, -1.0] {
+    return Err("wrong slice")
+  }
+  let wave = await s.record(r, spans[1])?
+  if wave.shape != [3, 2] {
+    return Err("wrong shape")
+  }
+  let out = await io.create_writer("copy.ibw")?
+  let result = await s.copy(r, out, spans[1].offset, spans[1].length)
+  (await io.close_writer(out))?
+  result
+}
+
+async fn main() -> Result[Unit, String] effects { Async, FileSystem } {
+  let r = await io.open_reader("run.pxp")?
+  let result = await check(r)
+  (await io.close_reader(r))?
+  result
+}

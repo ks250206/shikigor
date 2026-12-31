@@ -1,0 +1,23 @@
+import shikigor.procedure as proc
+import shikigor.ibw as ibw
+import shikigor.wave as w
+
+@test fn outline() {
+  let s = proc.parse("#include <test>\rStatic Function/S Hello()\rreturn \"世界\"\rEnd\rWindow View() : Graph\rDisplay a\rEnd")
+  assert s.items.len() == 2 && s.items[0].name == "Hello"
+  assert s.items[1].body == ["Display a"]
+}
+
+@test fn raw_notes() {
+  for big in [true, false] {
+    let x = w.Wave { name: "test", shape: [2], real: [1.0, 2.0], note: "old", .. }
+    for v in [2, 3, 5] {
+      let data = if v == 5 { ibw.encode_order(x, big).unwrap() } else { ibw.encode_legacy(x, v, big).unwrap() }
+      let raw = data.concat([1, 2, 3, 4, 255])
+      let y = ibw.replace_note(raw, "測定 A", "utf-8").unwrap()
+      assert ibw.decode(y).unwrap().note == "測定 A"
+      assert ibw.replace_note(y, "old", "utf-8") == Ok(raw)
+      assert ibw.header(y).unwrap().count == 2
+    }
+  }
+}

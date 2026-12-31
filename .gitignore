@@ -6,3 +6,7 @@ examples/exchange/*.itx
 examples/exchange/*.pxp
 .shiki*/
 docs/assets/shiki.mjs*
+build/
+dist/
+*.egg-info/
+.hypothesis/

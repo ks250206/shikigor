@@ -1,0 +1,75 @@
+module stream
+
+import std.io
+import binary as b
+import ibw
+import wave as w
+
+pub struct Span { pub kind: Int, pub version: Int, pub superseded: Bool, pub offset: Int, pub length: Int }
+
+// Handles belong to the caller, including on failure.
+pub async fn index(r: FileReader, big: Bool) -> Result[Array[Span], String] effects { Async, FileSystem } {
+  let size = await io.seek(r, io.SeekFrom.End(0))?
+  let mut offset = 0
+  let mut out: Array[Span] = []
+  while offset < size {
+    let head = await io.read_at(r, offset, 8)?
+    if head.len() != 8 {
+      return Err("truncated record header")
+    }
+    let tag = b.uint(head, 0, 2, big)
+    let length = b.uint(head, 4, 4, big)
+    offset += 8
+    if length > 2147483647 || length > size - offset {
+      return Err("invalid record length")
+    }
+    out = out.push(Span { kind: tag % 32768, version: b.uint(head, 2, 2, big), superseded: tag >= 32768, offset, length })
+    offset += length
+  }
+  Ok(out)
+}
+
+pub async fn header(r: FileReader, offset: Int) -> Result[ibw.Header, String] effects { Async, FileSystem } {
+  ibw.header(await io.read_at(r, offset, 384)?)
+}
+
+pub async fn points(r: FileReader, offset: Int, start: Int, count: Int) -> Result[w.Wave, String] effects { Async, FileSystem } {
+  let h = await header(r, offset)?
+  let stride = w.width(h.kind)? * (1 + h.kind % 2)
+  if stride == 0 || start < 0 || count < 0 || start > h.count || count > h.count - start || (start + count) * stride > h.length {
+    return Err("invalid numeric point range")
+  }
+  let raw = await io.read_at(r, offset + h.start + start * stride, count * stride)?
+  if raw.len() != count * stride {
+    return Err("short read")
+  }
+  ibw.numeric_block(h, raw)
+}
+
+pub async fn record(r: FileReader, s: Span) -> Result[w.Wave, String] effects { Async, FileSystem } {
+  if s.kind != 3 || s.superseded {
+    return Err("expected an active wave")
+  }
+  let raw = await io.read_at(r, s.offset, s.length)?
+  if raw.len() != s.length {
+    return Err("short record")
+  }
+  ibw.decode(raw)
+}
+
+pub async fn copy(r: FileReader, out: FileWriter, offset: Int, length: Int) -> Result[Unit, String] effects { Async, FileSystem } {
+  if offset < 0 || length < 0 || length > Int.MAX - offset {
+    return Err("invalid range")
+  }
+  let mut pos = 0
+  while pos < length {
+    let n = if length - pos > 65536 { 65536 } else { length - pos }
+    let raw = await io.read_at(r, offset + pos, n)?
+    if raw.len() != n {
+      return Err("short copy")
+    }
+    (await io.write_bytes(out, raw))?
+    pos += n
+  }
+  Ok(())
+}

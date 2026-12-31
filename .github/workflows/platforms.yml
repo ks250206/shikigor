@@ -1,0 +1,32 @@
+name: Shiki platform tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: aarch64-apple-darwin
+            sha: f8743441d6699fd4999dd38b4e3e44c4f5968888086c24e75f28764b2aa81e83
+          - os: windows-latest
+            arch: x86_64-pc-windows-msvc
+            sha: 851044250a167b1e175e61ca0f7cbca8ae8858de92eeeeb374faab6e5d1df80b
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Shiki and test core
+        shell: python
+        run: |
+          import hashlib, pathlib, os, subprocess, zipfile
+          from urllib.request import urlretrieve
+          name="shiki-0.14.3-${{ matrix.arch }}.zip"
+          path=pathlib.Path(os.environ["RUNNER_TEMP"])/name
+          urlretrieve("https://github.com/ks250206/shiki-lang/releases/download/v0.14.3/"+name,path)
+          assert hashlib.sha256(path.read_bytes()).hexdigest()=="${{ matrix.sha }}"
+          with zipfile.ZipFile(path) as z: z.extractall(path.parent)
+          cli=next((path.parent/path.stem).rglob("shiki.exe" if os.name=="nt" else "shiki"))
+          cli.chmod(0o755)
+          subprocess.run([cli,"test","--frontend","stage0"],check=True)

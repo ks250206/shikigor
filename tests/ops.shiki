@@ -1,0 +1,26 @@
+import shikigor.bridge as b
+import shikigor.ops as o
+import shikigor.wave as w
+
+@test fn transforms() {
+  let x = w.Wave { name: "a", shape: [3, 2], real: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], unit: "V", .. }
+  assert o.transpose(x, [1, 0]).unwrap().real == [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]
+  let s = o.select(x, 0, 1.0, 2.0).unwrap()
+  assert s.real == [2.0, 3.0, 5.0, 6.0]
+  assert o.concat(o.slice(x, 0, 0, 1, 1).unwrap(), s, 0).unwrap().real == x.real
+  assert o.convert(x, "mV").unwrap().real[0] == 1000.0
+  assert o.add(x, x).unwrap().real[4] == 10.0
+  assert o.interpolate(o.reshape(x, [6]).unwrap(), 2.5) == Ok(3.5)
+  assert o.igor_seconds(0) == Ok(2082844800)
+  assert o.notes("a=1; b: x=y\rc=test").get("c") == Some("test")
+}
+
+@test fn bridge() {
+  let x = w.Wave { name: "a", shape: [2, 3], real: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], .. }
+  let like = Tensor[F64, 2, 3](x.real)
+  let t = b.tensor(x, like).unwrap()
+  assert t.data() == [1.0, 3.0, 5.0, 2.0, 4.0, 6.0]
+  assert b.from_tensor("a", t).unwrap().real == x.real
+  let s = w.series("a", x.real)
+  assert b.column(b.frame([s]).unwrap(), "a").unwrap().real == x.real
+}

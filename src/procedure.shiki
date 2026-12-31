@@ -1,0 +1,61 @@
+module procedure
+
+import packed as p
+import document
+
+pub struct Item {
+  pub kind: String, pub name: String, pub line: Int,
+  pub declaration: String, pub body: Array[String],
+}
+
+pub struct Source {
+  pub source: String, pub includes: Array[String], pub items: Array[Item],
+  pub commands: Array[String],
+}
+
+// Non-executing outline. Preserve each complete block for later recreation.
+pub fn parse(source: String) -> Source {
+  let lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+  let mut includes: Array[String] = []
+  let mut items: Array[Item] = []
+  let mut commands: Array[String] = []
+  let mut i = 0
+  while i < lines.len() {
+    let line = lines[i].trim()
+    let words = line.split_whitespace()
+    let start = i
+    i += 1
+    if !words.is_empty() && !line.starts_with("//") {
+      let mut k = 0
+      while k < words.len() && ["static", "threadsafe", "override"].contains(words[k].to_lower()) { k += 1 }
+      if k < words.len() {
+        let kind = words[k].to_lower().split("/")[0]
+        if kind == "#include" {
+          includes = includes.push(line.substring(8, line.len()).unwrap().trim())
+        } else if ["function", "macro", "proc", "window", "structure", "menu"].contains(kind) && k + 1 < words.len() {
+          let name = words[k + 1].split("(")[0]
+          let mut body: Array[String] = []
+          let end = if kind == "structure" { "endstructure" } else { "end" }
+          let mut done = false
+          while i < lines.len() && !done {
+            let content = lines[i]
+            i += 1
+            if content.split("//")[0].trim().to_lower() == end { done = true } else { body = body.push(content) }
+          }
+          items = items.push(Item { kind, name, line: start + 1, declaration: line, body })
+        } else { commands = commands.push(line) }
+      }
+    }
+  }
+  Source { source, includes, items, commands }
+}
+
+pub fn scripts(a: p.Archive, encoding: String) -> Result[Array[Source], String] {
+  let mut result: Array[Source] = []
+  for r in a.records {
+    if !r.superseded && (r.kind == 4 || r.kind == 5) {
+      result = result.push(parse(document.decode(r.data, encoding)?))
+    }
+  }
+  Ok(result)
+}

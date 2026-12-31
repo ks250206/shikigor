@@ -1,0 +1,8 @@
+import shikigor_jiku as j
+import shikigor.wave as w
+
+@test fn data_array() {
+  let x = w.Wave { name: "a", shape: [2, 3], real: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], .. }
+  let a = j.array(x, ["row", "col"]).unwrap()
+  assert j.wave("copy", a).unwrap().real == x.real
+}

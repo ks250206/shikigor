@@ -1,0 +1,41 @@
+import shikigor.wave as w
+import shikigor.ops as o
+import shikigor.bridge as b
+import jiku as j
+import std.numpy as np
+
+pub fn array(x: w.Wave, names: Array[String]) -> Result[j.DataArray, String] {
+  if names.len() != x.shape.len() {
+    return Err("axis name count")
+  }
+  let mut axes: Array[j.Axis] = []
+  for i in 0..<names.len() {
+    axes = axes.push(j.numbers(names[i], o.coordinates(x, i)?, w.axis(x, i).unit)?)
+  }
+  j.array(axes, np.values(b.ndarray(x)?), x.unit)
+}
+
+pub fn wave(name: String, a: j.DataArray) -> Result[w.Wave, String] {
+  if a.valid.contains(false) {
+    return Err("fill missing points before converting")
+  }
+  let x = b.from_ndarray(name, a.data)?
+  let mut axes: Array[w.Axis] = []
+  for ax in a.axes {
+    let mut coords: Array[F64] = []
+    for item in ax.labels {
+      match item { j.Num(v) => { coords = coords.push(v) }, _ => return Err("expected numeric axis") }
+    }
+    if coords.is_empty() {
+      return Err("empty axis")
+    }
+    let step = if coords.len() == 1 { 1.0 } else { coords[1] - coords[0] }
+    for i in 0..<coords.len() {
+      if (coords[i] - coords[0] - i.to_f64() * step).abs() > 1e-12 * (1.0 + coords[i].abs()) {
+        return Err("irregular axis")
+      }
+    }
+    axes = axes.push(w.Axis { origin: coords[0], step, unit: ax.unit, labels: [ax.name], .. })
+  }
+  Ok(w.Wave { axes, unit: a.unit, ..x })
+}

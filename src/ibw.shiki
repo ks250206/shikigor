@@ -325,3 +325,93 @@ pub fn encode_legacy_with(x: w.Wave, v: Int, big: Bool, encoding: String) -> Res
   let sum = b.word(-checksum(out, check + 128, big), 2, big)
   Ok(out.set(check, sum[0]).set(check + 1, sum[1]))
 }
+
+// Patch the note without serializing the samples, reserved fields or trailer.
+pub fn replace_note(raw: Array[Int], note: String, encoding: String) -> Result[Array[Int], String] {
+  b.check(raw)?
+  if raw.len() < 2 {
+    return Err("short IBW")
+  }
+  let big = raw[0] == 0
+  let v = b.uint(raw, 0, 2, big)
+  if v != 2 && v != 3 && v != 5 && v != 7 {
+    return Err("version has no note section")
+  }
+  let legacy_file = v < 5
+  let h = if v == 2 { 16 } else { if v == 3 { 20 } else { 64 } }
+  let span = if legacy_file { h + 126 } else { 384 }
+  if raw.len() < span || checksum(raw, span, big) != 0 {
+    return Err("invalid IBW header")
+  }
+  let size_at = if legacy_file { 6 } else { 12 }
+  let sum_at = if legacy_file { h - 2 } else { 2 }
+  let at = if legacy_file { h + b.uint(raw, 2, 4, big) } else { 64 + b.uint(raw, 4, 4, big) + b.uint(raw, 8, 4, big) }
+  let end = at + b.uint(raw, size_at, 4, big)
+  if at < span || end > raw.len() {
+    return Err("invalid note bounds")
+  }
+  let data = document.encode(note, encoding)?
+  if data.contains(0) {
+    return Err("embedded NUL in note")
+  }
+  let size = b.word(data.len(), 4, big)
+  let mut out = raw.take(at).concat(data).concat(b.cut(raw, end, raw.len() - end))
+  for i in 0..<4 { out = out.set(size_at + i, size[i]) }
+  out = out.set(sum_at, 0).set(sum_at + 1, 0)
+  let sum = b.word(-checksum(out, span, big), 2, big)
+  Ok(out.set(sum_at, sum[0]).set(sum_at + 1, sum[1]))
+}
+
+pub struct Header {
+  pub version: Int, pub big: Bool, pub name: String, pub kind: Int,
+  pub shape: Array[Int], pub count: Int, pub start: Int, pub length: Int,
+}
+
+// Parse only the first 384 bytes (legacy files may be shorter).
+pub fn header(raw: Array[Int]) -> Result[Header, String] {
+  if raw.len() < 2 {
+    return Err("missing version")
+  }
+  b.check(raw.take(384))?
+  let big = raw[0] == 0
+  let v = b.uint(raw, 0, 2, big)
+  let h = match v { 1 => 8, 2 => 16, 3 => 20, 5 => 64, 7 => 64, _ => return Err("unknown IBW version") }
+  let legacy_file = v < 5
+  let span = if legacy_file { h + 126 } else { 384 }
+  if raw.len() < span || checksum(raw, span, big) != 0 {
+    return Err("invalid IBW header")
+  }
+  let start = if legacy_file { h + 110 } else { 384 }
+  let count = b.uint(raw, if legacy_file { h + 42 } else { 76 }, 4, big)
+  let kind = b.uint(raw, if legacy_file { h } else { 80 }, 2, big)
+  let name = if legacy_file { b.string(raw, h + 6, 20, "utf-8")? } else { b.string(raw, 92, 32, "utf-8")? }
+  let length = if legacy_file { b.uint(raw, 2, 4, big) - 126 } else { b.uint(raw, 4, 4, big) - 320 }
+  let mut shape: Array[Int] = []
+  if legacy_file { shape = [count] } else {
+    for i in 0..<4 {
+      let n = b.uint(raw, 132 + i * 4, 4, big)
+      if n > 0 || i == 0 {
+        if shape.len() != i {
+          return Err("sparse dimensions")
+        }
+        shape = shape.push(n)
+      }
+    }
+  }
+  let stride = w.width(kind)? * (1 + kind % 2)
+  let deferred = v == 3 && length == 0 && b.uint(raw, 10, 4, big) > 0
+  if length < 0 || w.count(shape)? != count || kind != 0 && length != count * stride && !deferred {
+    return Err("invalid shape or size")
+  }
+  Ok(Header { version: v, big, name, kind, shape, count, start, length })
+}
+
+pub fn numeric_block(h: Header, data: Array[Int]) -> Result[w.Wave, String] {
+  b.check(data)?
+  let stride = w.width(h.kind)? * (1 + h.kind % 2)
+  if stride == 0 || data.len() % stride != 0 {
+    return Err("expected whole numeric points")
+  }
+  let base = w.Wave { name: h.name, kind: h.kind, shape: [data.len() / stride], .. }
+  values(data, 0, data.len(), base, [], h.big, "utf-8")
+}

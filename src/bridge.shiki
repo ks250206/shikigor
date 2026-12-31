@@ -1,0 +1,55 @@
+module bridge
+
+import wave as w
+import ops as o
+import std.data
+import std.numpy as np
+
+// Reverse memory strides, keeping the public dimensions in Igor order.
+fn flip(rank: Int) -> Array[Int] {
+  let mut axes: Array[Int] = []
+  for i in 0..<rank { axes = axes.push(rank - 1 - i) }
+  axes
+}
+
+pub fn ndarray(x: w.Wave) -> Result[np.NDArray, String] {
+  let a = np.array(o.numeric(x)?, x.shape.reverse())?
+  np.permute(a, flip(x.shape.len()))
+}
+
+pub fn from_ndarray(name: String, a: np.NDArray) -> Result[w.Wave, String] {
+  let n = w.count(a.shape)?
+  let real = np.values(np.permute(a, flip(a.shape.len()))?)
+  let x = w.Wave { name, real, shape: a.shape, .. }
+  w.validate(x)?
+  Ok(x)
+}
+
+pub fn tensor[const R: Nat, const C: Nat](x: w.Wave, like: Tensor[F64, R, C]) -> Result[Tensor[F64, R, C], String] {
+  if like.shape() != x.shape {
+    return Err("tensor shape mismatch")
+  }
+  Ok(like.with_data(np.values(ndarray(x)?)))
+}
+
+pub fn from_tensor[const R: Nat, const C: Nat](name: String, t: Tensor[F64, R, C]) -> Result[w.Wave, String] {
+  from_ndarray(name, np.array(t.data(), t.shape())?)
+}
+
+pub fn frame(xs: Array[w.Wave]) -> Result[data.DataFrame, String] {
+  let mut cols: Array[data.Column] = []
+  for x in xs {
+    if x.shape.len() != 1 {
+      return Err("expected one-dimensional columns")
+    }
+    cols = cols.push(data.Floats(data.series(x.name, o.numeric(x)?)))
+  }
+  data.frame(cols)
+}
+
+pub fn column(df: data.DataFrame, name: String) -> Result[w.Wave, String] {
+  let s = data.floats(df, name)?
+  let mut real: Array[F64] = []
+  for v in s.values { real = real.push(v.unwrap_or(F64.NAN)) }
+  Ok(w.series(name, real))
+}

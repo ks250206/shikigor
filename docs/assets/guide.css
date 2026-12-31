@@ -9,3 +9,16 @@
 #converter output{display:block;color:#145650;font-size:.74rem;margin-top:.6rem;overflow-wrap:anywhere}
 #converter output[data-error=true]{color:#ad322c}
 #converter [hidden]{display:none}
+#viewer{padding:1rem;border:1px solid #bfd8d6;border-radius:.6rem;background:#f8fbfb;color:#143a40}
+#viewer [hidden]{display:none}
+#viewer .vbar,#vlist{display:flex;gap:.55rem;align-items:center;flex-wrap:wrap}
+#viewer .vbar{justify-content:space-between}
+#viewer :is(button,label,select,a){font-size:.72rem;cursor:pointer}
+#viewer select,#vlist button{padding:.36rem .56rem;background:#fff;border:1px solid #b2d0cd;border-radius:.27rem}
+#viewer input[type=range]{max-width:6rem;accent-color:#00796b;vertical-align:middle}
+#viewer #vlist{max-height:9rem;overflow:auto;margin:.5rem 0 1rem}
+#viewer #vlist [aria-pressed=true]{background:#13454a;color:white}
+#viewer output,#summary{display:block;margin:.55rem 0;font-size:.72rem;color:#376669;overflow-wrap:anywhere}
+#viewer canvas{width:100%;display:block;background:white;border-radius:.35rem;margin-top:.6rem}
+#viewer pre{overflow:auto;max-height:12rem}
+#viewer strong,#vlist button{overflow-wrap:anywhere;text-align:left}

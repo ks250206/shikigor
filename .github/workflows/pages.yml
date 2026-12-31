@@ -28,16 +28,29 @@ jobs:
         with:
           node-version: 24
       - run: python -m pip install igor2==0.5.17 igorwriter==0.7.1 numpy==2.3.5 mkdocs-material==9.8.3
+      - run: python -m pip install ".[science]" hypothesis playwright
       - run: shiki test --frontend stage0
+      - run: cd integrations/jiku && shiki lock && shiki test --frontend stage0
+      - name: Verify interpreter, native and WASI
+        run: |
+          archive=wasmtime-v52.0.1-x86_64-linux.tar.xz
+          curl -fsSL --retry 3 "https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.1/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "d9ba28a44c5eef07c6ca9290264433087895a601aef48ba7ea37d92922fdca9b  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar xf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          PATH="$RUNNER_TEMP/${archive%.tar.xz}:$PATH" python tests/targets.py
       - name: Test independent readers, writers and Igor fixtures
         run: |
           curl -fsSL --retry 3 https://codeload.github.com/AFM-analysis/igor2/tar.gz/3221bf014fa95790231f4843db37e85304ac437c -o "$RUNNER_TEMP/igor2.tar.gz"
           mkdir "$RUNNER_TEMP/fixtures"
           tar xzf "$RUNNER_TEMP/igor2.tar.gz" -C "$RUNNER_TEMP/fixtures" --strip-components=1
-          IGOR_FIXTURES="$RUNNER_TEMP/fixtures/tests/data" python tests/interop.py
+          export IGOR_FIXTURES="$RUNNER_TEMP/fixtures/tests/data"
+          python tests/interop.py
+          python tests/cli.py
       - run: shiki build examples/web --target js --frontend stage0 -o docs/assets/shiki.mjs
       - run: node tests/web.mjs
       - run: python -m mkdocs build --strict
+      - run: python -m playwright install chromium --only-shell
+      - run: python tests/pages.py
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:

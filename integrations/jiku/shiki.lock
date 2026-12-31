@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "abiVersion": 4,
+  "packages": [
+    {
+      "name": "shikigor_jiku",
+      "version": "0.2.0",
+      "source": "root",
+      "sha256": "3bd81855ef5a2007073837b06eb01881cf5d4330f71687889d0bf0e6b5f4b4f5",
+      "license": null,
+      "effects": [],
+      "dependencies": {
+        "jiku": 1,
+        "shikigor": 2
+      }
+    },
+    {
+      "name": "jiku",
+      "version": "0.2.0",
+      "source": "git",
+      "sha256": "bbce7e04292e4d067740951674a0f5767f70498fa9cf987686189a7c7dd17bd9",
+      "git": "https://github.com/ks250206/jiku.git",
+      "rev": "f5c885a2b392696394919f90ddf8b6680dd3bb3d",
+      "license": null,
+      "effects": [],
+      "dependencies": {}
+    },
+    {
+      "name": "shikigor",
+      "version": "0.2.0",
+      "source": "path",
+      "sha256": "bb52f8b52d5e5e57056a72986aca360b241573225c84e5ef91f6858977e6e877",
+      "license": null,
+      "effects": [
+        "Async",
+        "FileSystem"
+      ],
+      "dependencies": {}
+    }
+  ]
+}

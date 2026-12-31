@@ -15,6 +15,8 @@ theme:
     - navigation.footer
 nav:
   - はじめに: index.md
+  - Wave ビューア: viewer.md
+  - 大規模データと CLI: large.md
   - ブラウザで変換: convert.md
   - Wave と IBW: binary.md
   - ITX と文字コード: text.md

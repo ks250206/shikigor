@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shikigor"
+version = "0.2.0"
+description = "Optional large-file and scientific format tools for shikigor"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26"]
+[project.optional-dependencies]
+science = ["h5py>=3.10", "netCDF4>=1.6", "matplotlib>=3.8"]
+[project.scripts]
+shikigor = "shikigor_cli:main"
+[tool.setuptools]
+packages = ["shikigor_cli"]
+package-dir = {"" = "tools"}
+[tool.setuptools.data-files]
+"share/shikigor" = ["shiki.toml"]
+"share/shikigor/src" = ["src/*.shiki"]

@@ -31,3 +31,10 @@ import shikigor.wave as w
   assert t.decode("IGOR\nWAVES/D x\nBEGIN\n1\nEND\nX Display x").is_err()
   assert t.decode("IGOR\nWAVES/C x\nBEGIN\n1\nEND").is_err()
 }
+
+@test fn inspect() {
+  let s = "IGOR\nWAVES/O/D a\nBEGIN\n1\nEND\nX Note a, \"abc\"\nX Note/K a\nX Display a"
+  let doc = t.inspect(s).unwrap()
+  assert doc.source == s && doc.commands == ["X Display a"] && doc.waves[0].note == ""
+  assert t.decode(s).is_err()
+}

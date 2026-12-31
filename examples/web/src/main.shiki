@@ -19,3 +19,29 @@ pub fn exchange(input: String, binary: Bool) -> String {
 }
 
 fn main() {}
+
+fn label(s: String) -> Result[String, String] { bytes.base64(bytes.utf8(s)?) }
+
+fn inspect(input: String, encoding: String) -> Result[String, String] {
+  let x = ibw.decode_with(bytes.from_base64(input)?, encoding)?
+  let mut shape: Array[String] = []
+  for size in x.shape { shape = shape.push(size.to_string()) }
+  let mut values: Array[String] = []
+  for i in 0..<x.real.len() {
+    let a = x.real[i]
+    if x.imag.is_empty() { values = values.push(a.to_string()) }
+    else {
+      let b = x.imag[i]
+      values = values.push((a * a + b * b).sqrt().to_string())
+    }
+  }
+  for value in x.signed { values = values.push(value.to_string()) }
+  for value in x.unsigned { values = values.push(value.to_string()) }
+  for value in x.text { values = values.push(label(value)?) }
+  let a = x.axes[0]
+  Ok([label(x.name)?, label(x.unit)?, label(x.note)?, x.kind.to_string(), shape.join(","), a.origin.to_string(), a.step.to_string(), label(a.unit)?, values.join(",")].join("\n"))
+}
+
+pub fn preview(input: String, encoding: String) -> String {
+  match inspect(input, encoding) { Ok(s) => s, Err(e) => "!" + e }
+}

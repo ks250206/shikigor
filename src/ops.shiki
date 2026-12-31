@@ -1,0 +1,229 @@
+module ops
+
+import wave as w
+import std.units
+
+pub fn unix_seconds(igor: Int) -> Result[Int, String] {
+  if igor < 0 || igor > 4294967295 {
+    return Err("invalid Igor time")
+  }
+  Ok(igor - 2082844800)
+}
+
+pub fn igor_seconds(unix: Int) -> Result[Int, String] {
+  if unix < -2082844800 || unix > 2212122495 {
+    return Err("time outside IBW range")
+  }
+  Ok(unix + 2082844800)
+}
+
+pub fn notes(s: String) -> Map[String, String] {
+  let mut result: Map[String, String] = Map.new()
+  for row in s.replace("\r", "\n").replace(";", "\n").split("\n") {
+    let fields = row.splitn(2, "=")
+    let pair = if fields.len() == 2 { fields } else { row.splitn(2, ":") }
+    if pair.len() == 2 && !pair[0].trim().is_empty() { result = result.insert(pair[0].trim(), pair[1].trim()) }
+  }
+  result
+}
+
+pub fn coordinates(x: w.Wave, d: Int) -> Result[Array[F64], String] {
+  w.validate(x)?
+  if d < 0 || d >= x.shape.len() {
+    return Err("invalid dimension")
+  }
+  let a = w.axis(x, d)
+  let mut out: Array[F64] = []
+  for i in 0..<x.shape[d] { out = out.push(a.origin + i.to_f64() * a.step) }
+  Ok(out)
+}
+
+fn gather[T](a: Array[T], ids: Array[Int]) -> Array[T] {
+  let mut out: Array[T] = []
+  if !a.is_empty() {
+    for i in ids { out = out.push(a[i]) }
+  }
+  out
+}
+
+fn reorder(x: w.Wave, ids: Array[Int], shape: Array[Int], axes: Array[w.Axis]) -> w.Wave {
+  w.Wave { shape, axes, formula: "", real: gather(x.real, ids), imag: gather(x.imag, ids),
+    signed: gather(x.signed, ids), unsigned: gather(x.unsigned, ids), text: gather(x.text, ids), ..x
+  }
+}
+
+pub fn reshape(x: w.Wave, shape: Array[Int]) -> Result[w.Wave, String] {
+  w.validate(x)?
+  if w.count(x.shape)? != w.count(shape)? {
+    return Err("reshape changes point count")
+  }
+  if x.shape == shape {
+    return Ok(x)
+  }
+  Ok(w.Wave { shape, axes: [], formula: "", ..x })
+}
+
+pub fn transpose(x: w.Wave, order: Array[Int]) -> Result[w.Wave, String] {
+  w.validate(x)?
+  if order.len() != x.shape.len() {
+    return Err("rank mismatch")
+  }
+  let mut shape: Array[Int] = []
+  let mut axes: Array[w.Axis] = []
+  let mut steps: Array[Int] = []
+  for i in 0..<order.len() {
+    let d = order[i]
+    if d < 0 || d >= order.len() || order.take(i).contains(d) {
+      return Err("invalid permutation")
+    }
+    shape = shape.push(x.shape[d])
+    axes = axes.push(w.axis(x, d))
+    let mut stride = 1
+    for k in 0..<d { stride *= x.shape[k] }
+    steps = steps.push(stride)
+  }
+  let mut ids: Array[Int] = []
+  let n = w.count(shape)?
+  for i in 0..<n {
+    let mut rem = i
+    let mut old = 0
+    for k in 0..<order.len() {
+      old += rem % shape[k] * steps[k]
+      rem = rem / shape[k]
+    }
+    ids = ids.push(old)
+  }
+  Ok(reorder(x, ids, shape, axes))
+}
+
+pub fn slice(x: w.Wave, d: Int, start: Int, stop: Int, step: Int) -> Result[w.Wave, String] {
+  w.validate(x)?
+  if d < 0 || d >= x.shape.len() || start < 0 || stop > x.shape[d] || stop <= start || step < 1 {
+    return Err("invalid slice")
+  }
+  let size = (stop - start - 1) / step + 1
+  let shape = x.shape.set(d, size)
+  let mut axes: Array[w.Axis] = []
+  let mut stride = 1
+  for k in 0..<x.shape.len() {
+    axes = axes.push(w.axis(x, k))
+    if k < d { stride *= x.shape[k] }
+  }
+  let a = axes[d]
+  let mut labels = a.labels.take(1)
+  for i in 0..<size {
+    let j = start + i * step + 1
+    if j < a.labels.len() { labels = labels.push(a.labels[j]) }
+  }
+  axes = axes.set(d, w.Axis { origin: a.origin + start.to_f64() * a.step, step: a.step * step.to_f64(), labels, ..a })
+  let mut ids: Array[Int] = []
+  let n = w.count(shape)?
+  for i in 0..<n {
+    let j = i / stride
+    ids = ids.push((j / size * x.shape[d] + start + j % size * step) * stride + i % stride)
+  }
+  Ok(reorder(x, ids, shape, axes))
+}
+
+pub fn select(x: w.Wave, d: Int, low: F64, high: F64) -> Result[w.Wave, String] {
+  let coords = coordinates(x, d)?
+  let mut start = coords.len()
+  let mut stop = 0
+  for i in 0..<coords.len() {
+    if coords[i] >= low && coords[i] <= high {
+      if i < start { start = i }
+      stop = i + 1
+    }
+  }
+  slice(x, d, start, stop, 1)
+}
+
+pub fn concat(x: w.Wave, y: w.Wave, d: Int) -> Result[w.Wave, String] {
+  w.validate(x)?
+  w.validate(y)?
+  if x.kind != y.kind || x.unit != y.unit || x.shape.len() != y.shape.len() || d < 0 || d >= x.shape.len() {
+    return Err("incompatible waves")
+  }
+  let shape = x.shape.set(d, x.shape[d] + y.shape[d])
+  let n = w.count(shape)?
+  let mut stride = 1
+  let mut axes: Array[w.Axis] = []
+  for k in 0..<shape.len() {
+    let a = w.axis(x, k)
+    let b = w.axis(y, k)
+    if k != d && (x.shape[k] != y.shape[k] || a != b) {
+      return Err("unaligned axes")
+    }
+    if k < d { stride *= shape[k] }
+    if k == d {
+      if a.step != b.step || a.unit != b.unit || (b.origin != a.origin && b.origin != a.origin + a.step * x.shape[d].to_f64()) {
+        return Err("incompatible scales")
+      }
+      let mut labels = a.labels
+      if b.labels.len() > 1 {
+        while labels.len() <= x.shape[d] { labels = labels.push("") }
+        for i in 1..<b.labels.len() { labels = labels.push(b.labels[i]) }
+      }
+      axes = axes.push(w.Axis { labels, ..a })
+    } else { axes = axes.push(a) }
+  }
+  let joined = w.Wave { real: x.real.concat(y.real), imag: x.imag.concat(y.imag),
+    signed: x.signed.concat(y.signed), unsigned: x.unsigned.concat(y.unsigned), text: x.text.concat(y.text), ..x
+  }
+  let offset = w.count(x.shape)?
+  let mut ids: Array[Int] = []
+  for i in 0..<n {
+    let block = i / stride / shape[d]
+    let pos = i % (stride * shape[d])
+    let width = stride * x.shape[d]
+    let idx = if pos < width { block * width + pos } else { offset + block * stride * y.shape[d] + pos - width }
+    ids = ids.push(idx)
+  }
+  Ok(reorder(joined, ids, shape, axes))
+}
+
+pub fn numeric(x: w.Wave) -> Result[Array[F64], String] {
+  w.validate(x)?
+  if x.kind == 0 || x.kind % 2 != 0 || x.kind >= 128 {
+    return Err("expected a real numeric wave up to 32-bit integer or F64")
+  }
+  Ok(x.real)
+}
+
+pub fn convert(x: w.Wave, unit: String) -> Result[w.Wave, String] {
+  let real = units.convert(numeric(x)?, x.unit, unit)?
+  Ok(w.Wave { kind: 4, real, unit, formula: "", scaled: false, ..x })
+}
+
+pub fn add(x: w.Wave, y: w.Wave) -> Result[w.Wave, String] {
+  let a = numeric(x)?
+  let b = numeric(y)?
+  if x.shape != y.shape || x.unit != y.unit {
+    return Err("different shapes or units")
+  }
+  for d in 0..<x.shape.len() { if w.axis(x, d) != w.axis(y, d) {
+    return Err("unaligned axes")
+  }
+  }
+  let mut real: Array[F64] = []
+  for i in 0..<a.len() { real = real.push(a[i] + b[i]) }
+  Ok(w.Wave { kind: 4, real, formula: "", scaled: false, ..x })
+}
+
+pub fn interpolate(x: w.Wave, at: F64) -> Result[F64, String] {
+  let v = numeric(x)?
+  let a = w.axis(x, 0)
+  if x.shape.len() != 1 || a.step == 0.0 {
+    return Err("expected a sampled series")
+  }
+  let p = (at - a.origin) / a.step
+  if !p.is_finite() || p < 0.0 || p > (v.len() - 1).to_f64() {
+    return Err("outside series")
+  }
+  let i = p.floor().to_int().unwrap()
+  let f = p - i.to_f64()
+  if f == 0.0 {
+    return Ok(v[i])
+  }
+  Ok(v[i] * (1.0 - f) + v[i + 1] * f)
+}
