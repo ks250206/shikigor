@@ -3,9 +3,11 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+
 import numpy as np
-from hypothesis import given, settings, strategies as st
-from shikigor_cli.binary import header, array, write_wave, records, pack, unpack
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from shikigor_cli.binary import array, header, pack, records, unpack, write_wave
 from shikigor_cli.convert import convert
 
 root = Path(__file__).resolve().parents[1]
@@ -13,7 +15,7 @@ samples = root / "docs/samples"
 
 
 def cli(*args, code=0):
-    p = subprocess.run(["shikigor", *args], capture_output=True, text=True)
+    p = subprocess.run(["shikigor", *args], capture_output=True, text=True, check=False)
     assert p.returncode == code, (args, p.stdout, p.stderr)
     if p.stdout:
         return json.loads(p.stdout)
@@ -90,3 +92,49 @@ with tempfile.TemporaryDirectory() as tmp:
             pack(d / f.stem, d / f.name, "utf-8")
             assert f.read_bytes() == (d / f.name).read_bytes()
 print("CLI and 60 randomized array cases OK")
+
+with tempfile.TemporaryDirectory() as tmp:
+    d = Path(tmp)
+    for name in ("compiled.ihf", "guide.ihf"):
+        path = samples / name
+        assert len(cli("tree", path)) == 2
+        assert cli("render", path, d / (name + ".html"))["topics"] == 2
+        assert "測定データ" in (d / (name + ".html")).read_text(encoding="utf8")
+    log = samples / "log.ifn"
+    edit = d / "edit.ifn"
+    cli("edit", log, edit, "--paragraph", "1", "--text", "Reading: 25")
+    assert cli("info", edit)["paragraphs"][1]["text"] == "Reading: 25\r"
+    cli("edit", edit, d / "orig.ifn", "--paragraph", "1", "--text", "Reading: 12")
+    assert log.read_bytes() == (d / "orig.ifn").read_bytes()
+    cli("edit", log, edit, "--paragraph", "0", "--text", "x", code=2)
+    bad = d / "bad.ifn"
+    bad.write_bytes(log.read_bytes()[:610])
+    cli("validate", bad, code=2)
+    session = samples / "session.pxp"
+    result = cli("render", session, d / "session.html")
+    assert {r["kind"] for r in result if r["rendered"]} == {"graph", "table", "layout"}
+    page = (d / "session.html").read_text(encoding="utf8")
+    assert "data:image/png;base64," in page and "<td>-3.0</td>" in page
+    assert "left:30.0px" in page
+    cli("native", session, "--app", "unused", code=2)
+    from unittest.mock import patch
+
+    from shikigor_cli.render import native
+
+    with patch("shikigor_cli.render.subprocess.Popen") as start:
+        import sys
+
+        native(session, Path(sys.executable))
+        start.assert_called_once_with(
+            [str(Path(sys.executable).resolve()), str(session.resolve())]
+        )
+print("Notebook, window and native dispatch checks OK")
+
+from shikigor_cli.render import layout
+from shikigor_cli.scripts import outline
+
+panel = outline(
+    'Window P() : Panel\rButton OK,pos={4,8},size={50,18},title="<ok>"\rDrawLine 1,2,3,4\rEndMacro'
+)["windows"][0]
+preview = layout(panel, {}, [])
+assert "&lt;ok&gt;" in preview and "<line " in preview and "<ok>" not in preview

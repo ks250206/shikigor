@@ -1,5 +1,6 @@
 module procedure
 
+import itx
 import packed as p
 import document
 
@@ -40,7 +41,8 @@ pub fn parse(source: String) -> Source {
           while i < lines.len() && !done {
             let content = lines[i]
             i += 1
-            if content.split("//")[0].trim().to_lower() == end { done = true } else { body = body.push(content) }
+            let stop = content.split("//")[0].trim().to_lower()
+            if stop == end || stop == "endmacro" && (kind == "window" || kind == "macro" || kind == "proc") { done = true } else { body = body.push(content) }
           }
           items = items.push(Item { kind, name, line: start + 1, declaration: line, body })
         } else { commands = commands.push(line) }
@@ -58,4 +60,41 @@ pub fn scripts(a: p.Archive, encoding: String) -> Result[Array[Source], String] 
     }
   }
   Ok(result)
+}
+
+pub struct Command { pub line: Int, pub operation: String, pub source: String }
+pub struct Window { pub name: String, pub kind: String, pub commands: Array[Command] }
+
+// Preserve every command including conditional and extension-specific syntax.
+pub fn windows(source: Source) -> Array[Window] {
+  let mut result: Array[Window] = []
+  for item in source.items {
+    if item.kind == "window" {
+      let head = itx.split_line(item.declaration, false)[0].split(":")
+      let kind = if head.len() > 1 { head[head.len() - 1].trim() } else { "" }
+      let mut commands: Array[Command] = []
+      for i in 0..<item.body.len() {
+        for statement in itx.split_line(item.body[i], true) {
+          if !statement.is_empty() {
+            let op = statement.split_whitespace()[0].split("/")[0]
+            commands = commands.push(Command { line: item.line + i + 1, operation: op, source: statement })
+          }
+        }
+      }
+      result = result.push(Window { name: item.name, kind, commands })
+    }
+  }
+  result
+}
+
+pub fn replace_script(a: p.Archive, index: Int, source: String, encoding: String) -> Result[p.Archive, String] {
+  if index < 0 || index >= a.records.len() {
+    return Err("unknown record")
+  }
+  let old = a.records[index]
+  if old.superseded || (old.kind != 4 && old.kind != 5) {
+    return Err("expected an active script")
+  }
+  let next = p.Record { data: document.encode(source, encoding)?, ..old }
+  Ok(p.Archive { records: a.records.set(index, next), ..a })
 }

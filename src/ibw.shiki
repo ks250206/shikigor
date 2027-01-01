@@ -100,10 +100,27 @@ fn legacy(a: Array[Int], v: Int, big: Bool, encoding: String) -> Result[w.Wave, 
 }
 
 pub fn decode(a: Array[Int]) -> Result[w.Wave, String] {
-  decode_with(a, "utf-8")
+  decode_with(a, "auto")
 }
 
-pub fn decode_with(a: Array[Int], encoding: String) -> Result[w.Wave, String] {
+fn code(encoding: String) -> Int {
+  match encoding.to_lower() {
+    "utf-8" => 1, "mac_roman" => 2, "windows-1252" => 3, "shift_jis" => 4, _ => 0,
+  }
+}
+
+fn charset(mode: String, id: Int) -> Result[String, String] {
+  if mode != "auto" {
+    return Ok(mode)
+  }
+  match id {
+    0 => Ok("utf-8"), 1 => Ok("utf-8"), 2 => Ok("mac_roman"), 3 => Ok("windows-1252"), 4 => Ok("shift_jis"),
+    _ => Err("unsupported Igor encoding " + id.to_string() + ", use decode_with"),
+  }
+}
+
+pub fn decode_with(a: Array[Int], mode: String) -> Result[w.Wave, String] {
+  let encoding = charset(mode, 0)?
   b.check(a)?
   if a.len() < 2 {
     return Err("missing IBW version")
@@ -136,6 +153,8 @@ pub fn decode_with(a: Array[Int], encoding: String) -> Result[w.Wave, String] {
     blocks = blocks.push(b.cut(a, pos, n))
     pos += n
   }
+  let names = charset(mode, a[87])?
+  let units = charset(mode, a[88])?
   let mut shape: Array[Int] = []
   let mut axes: Array[w.Axis] = []
   for d in 0..<4 {
@@ -146,28 +165,28 @@ pub fn decode_with(a: Array[Int], encoding: String) -> Result[w.Wave, String] {
       }
       shape = shape.push(n)
       let ext = blocks[3 + d]
-      let unit = if ext.is_empty() { b.string(a, 216 + d * 4, 4, encoding)? } else { b.string(ext, 0, ext.len(), encoding)? }
+      let unit = if ext.is_empty() { b.string(a, 216 + d * 4, 4, units)? } else { b.string(ext, 0, ext.len(), units)? }
       let raw = blocks[7 + d]
       if raw.len() % 32 != 0 || raw.len() / 32 > n + 1 {
         return Err("invalid dimension labels")
       }
       let mut labels: Array[String] = []
-      for i in 0..<raw.len() / 32 { labels = labels.push(b.string(raw, i * 32, 32, encoding)?) }
+      for i in 0..<raw.len() / 32 { labels = labels.push(b.string(raw, i * 32, 32, charset(mode, a[294])?)?) }
       axes = axes.push(w.Axis { step: b.number(a, 148 + d * 8, 4, 8, big)?, origin: b.number(a, 180 + d * 8, 4, 8, big)?, unit, labels })
     }
   }
   if w.count(shape)? != b.uint(a, 76, 4, big) {
     return Err("npnts does not match dimensions")
   }
-  let name = if v == 7 && !blocks[12].is_empty() { document.decode(blocks[12], encoding)? } else { b.string(a, 92, 32, encoding)? }
-  let unit = if blocks[2].is_empty() { b.string(a, 212, 4, encoding)? } else { b.string(blocks[2], 0, blocks[2].len(), encoding)? }
+  let name = if v == 7 && !blocks[12].is_empty() { document.decode(blocks[12], names)? } else { b.string(a, 92, 32, names)? }
+  let unit = if blocks[2].is_empty() { b.string(a, 212, 4, units)? } else { b.string(blocks[2], 0, blocks[2].len(), units)? }
   let base = w.Wave {
     name, shape, axes, unit, kind: b.uint(a, 80, 2, big),
     created: b.uint(a, 68, 4, big), modified: b.uint(a, 72, 4, big),
     scaled: b.uint(a, 232, 2, big) != 0, top: b.number(a, 236, 4, 8, big)?, bottom: b.number(a, 244, 4, 8, big)?,
-    formula: b.string(blocks[0], 0, blocks[0].len(), encoding)?, note: document.decode(blocks[1], encoding)?, ..
+    formula: b.string(blocks[0], 0, blocks[0].len(), encoding)?, note: document.decode(blocks[1], charset(mode, a[89])?)?, ..
   }
-  values(a, 384, size - 320, base, blocks[11], big, encoding)
+  values(a, 384, size - 320, base, blocks[11], big, if base.kind == 0 { charset(mode, a[295])? } else { encoding })
 }
 
 fn payload(x: w.Wave, big: Bool) -> Result[Array[Int], String] {
@@ -266,6 +285,8 @@ pub fn encode_order_with(x: w.Wave, big: Bool, encoding: String) -> Result[Array
   let flag = if x.scaled { 1 } else { 0 }
   h = h.concat(units).concat(b.word(flag, 2, big)).concat([0, 0])
   h = h.concat(b.pack(x.top, 4, 8, big)?).concat(b.pack(x.bottom, 4, 8, big)?).concat(b.zeros(132))
+  // Igor 7+ stores five independent text-encoding indicators as bytes.
+  for at in [87, 88, 89, 294, 295] { h = h.set(at, code(encoding)) }
   let sum = b.word(-checksum(h, 384, big), 2, big)
   h = h.set(2, sum[0]).set(3, sum[1])
   let mut out = h.concat(data)
@@ -357,6 +378,7 @@ pub fn replace_note(raw: Array[Int], note: String, encoding: String) -> Result[A
   let size = b.word(data.len(), 4, big)
   let mut out = raw.take(at).concat(data).concat(b.cut(raw, end, raw.len() - end))
   for i in 0..<4 { out = out.set(size_at + i, size[i]) }
+  if !legacy_file { out = out.set(89, code(encoding)) }
   out = out.set(sum_at, 0).set(sum_at + 1, 0)
   let sum = b.word(-checksum(out, span, big), 2, big)
   Ok(out.set(sum_at, sum[0]).set(sum_at + 1, sum[1]))
@@ -384,7 +406,7 @@ pub fn header(raw: Array[Int]) -> Result[Header, String] {
   let start = if legacy_file { h + 110 } else { 384 }
   let count = b.uint(raw, if legacy_file { h + 42 } else { 76 }, 4, big)
   let kind = b.uint(raw, if legacy_file { h } else { 80 }, 2, big)
-  let name = if legacy_file { b.string(raw, h + 6, 20, "utf-8")? } else { b.string(raw, 92, 32, "utf-8")? }
+  let name = if legacy_file { b.string(raw, h + 6, 20, "utf-8")? } else { b.string(raw, 92, 32, charset("auto", raw[87])?)? }
   let length = if legacy_file { b.uint(raw, 2, 4, big) - 126 } else { b.uint(raw, 4, 4, big) - 320 }
   let mut shape: Array[Int] = []
   if legacy_file { shape = [count] } else {

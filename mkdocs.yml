@@ -16,6 +16,8 @@ theme:
 nav:
   - はじめに: index.md
   - Wave ビューア: viewer.md
+  - ノートブックとヘルプ: notebook.md
+  - ウィンドウ復元と Igor 連携: restore.md
   - Wave 操作と科学計算: analysis.md
   - 大規模データと CLI: large.md
   - ブラウザで変換: convert.md

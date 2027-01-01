@@ -1,3 +1,4 @@
+import shikigor.procedure as proc
 import shikigor.wave as w
 import shikigor.packed as p
 
@@ -21,4 +22,15 @@ import shikigor.packed as p
     assert entries[0].value.real == x.real
     assert p.decode(raw.take(raw.len() - 1)).is_err()
   }
+}
+
+@test fn windows() {
+  let script = "Window A() : Graph\rDisplay/W=(1,2,3,4) signal; Label left \"a;b\"\rEndMacro\rWindow B() : Table\rEdit signal\rEndMacro"
+  let a = p.Archive { records: [p.Record { kind: 4, .. }, p.Record { kind: 7, .. }], .. }
+  let b = proc.replace_script(a, 0, script, "utf-8").unwrap()
+  assert proc.replace_script(a, 1, script, "utf-8").is_err()
+  let doc = proc.scripts(p.decode(p.encode(b).unwrap()).unwrap(), "utf-8").unwrap()[0]
+  let windows = proc.windows(doc)
+  assert windows.len() == 2 && windows[0].commands.len() == 2 && windows[0].commands[0].operation == "Display"
+  assert windows[1].kind == "Table" && windows[1].commands[0].line == 5
 }

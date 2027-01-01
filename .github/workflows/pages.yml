@@ -49,6 +49,7 @@ jobs:
       - run: shiki build examples/web --target js --frontend stage0 -o docs/assets/shiki.mjs
       - run: node tests/web.mjs
       - run: python -m mkdocs build --strict
+      - run: shikigor render docs/samples/session.pxp site/samples/session.html
       - run: python -m playwright install chromium --only-shell
       - run: python tests/pages.py
       - uses: actions/upload-pages-artifact@v5

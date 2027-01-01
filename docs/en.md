@@ -1,4 +1,4 @@
-# shikigor 0.2 · English guide
+# shikigor 0.3 · English guide
 
 Read and write Igor Pro data in Shiki. The core runs without Igor Pro or Python. [Explore an experiment](viewer.md) or [convert one wave](convert.md) locally in your browser. Both pages use the Shiki JavaScript build.
 
@@ -35,7 +35,8 @@ The first dimension varies fastest. For a 3 × 2 wave, index [1,1] maps to flat 
 | ibw | Versions 1, 2, 3, 5 and long names in 7, either byte order. encode selects v5 or v7. Use replace_note and replace_values on the original bytes to retain unknown fields. |
 | itx | Multiple waves, multidimensional data, scaling, labels, notes and formulas. inspect retains source and opaque X commands. decode rejects unknown commands. |
 | packed, variables | Decode packed records, extract waves with folder paths, inspect variables. Preserve raw records to keep private data. |
-| document, procedure | UTF-8, Shift_JIS, Windows-1252 and Latin-1. Static IPF and recreation script outlines. No code execution. |
+| notebook | Read IFN and IHF v1/v2, create a UTF-8 notebook with topics, inspect rulers and runs, edit fixed-width paragraph text. [Local viewer](notebook.md). |
+| document, procedure | UTF-8, Shift_JIS, Windows-1252, MacRoman and Latin-1. Static IPF and recreation script outlines. No code execution. |
 | ops, bridge | Slicing, coordinate selection, interpolation, transpose, reshape, concatenation, unit conversion, addition, timestamps and notes. Exchange numeric data with NDArray, 2D Tensor, DataFrame and the optional jiku adapter. |
 | stream | Index record headers, read selected numeric ranges and copy bytes with bounded buffers. Use Interpreter or Native for random access. |
 
@@ -56,6 +57,16 @@ shikigor validate restored.pxp
 
 Use info for headers and script outlines, slice for row ranges, diff for numeric waves, bundle to collect relative project references, and repair to extract intact waves before a broken record boundary. Numeric CSV/TSV, NPY, HDF5 and NetCDF exchange does not preserve Igor metadata. CSV/TSV loads real values as doubles. ITX conversion uses Shiki and accepts one wave. Keep the original files.
 
+## Notebooks and window restoration
+
+~~~sh
+shikigor tree docs/samples/compiled.ihf
+shikigor edit docs/samples/log.ifn edited.ifn --paragraph 1 --text "Reading: 25"
+shikigor render docs/samples/session.pxp session.html
+~~~
+
+The editor preserves byte counts, control characters and UTF-8 boundaries. The static [HTML example](https://ks250206.github.io/shikigor/samples/session.html) uses selected graph, table, layout and panel commands. Annotations, embedded objects, external references and arbitrary macros may require Igor. The original scripts are included as escaped text. For trusted files only, run `shikigor native experiment.pxp --app PATH_TO_IGOR --trust` to open a copy in Igor Pro. This can execute code. The reported process ID confirms dispatch only.
+
 ## Compatibility
 
-The [test suite](https://github.com/ks250206/shikigor/actions) includes real files, independent readers and writers, randomized numeric arrays and browser checks. Full GUI restoration, macro evaluation, arbitrary ITX commands and formatted notebook/help layout are outside the supported subset. Igor Pro itself has not been run in this environment. Check a separate copy in the target application before using converted data for research.
+The [test suite](https://github.com/ks250206/shikigor/actions) covers independent readers and writers, randomized numeric arrays and browser checks. The [validation report](restore.md) includes 652 files from the Igor 9.05 distribution. We tested IBW, ITX, PXP, IPF, IFN and IHF with Igor Pro 10.05 for Windows under Wine. All 13,696 samples in lab.pxp survived a save and reload. Wine crashes occurred after help compilation with a maximized child window and during experiment switching. Use copies, a normal window and a fresh process. Native Windows and macOS application testing is outstanding.

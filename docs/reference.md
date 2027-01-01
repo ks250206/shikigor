@@ -15,6 +15,8 @@
 | packed | decode(raw)、decode_order(raw, big)、encode(archive) | Archive またはバイト列 |
 | packed | waves(archive)、folder(name, big)、wave_record(wave, big) | Entry 配列または Record |
 | variables | decode(raw, big)、encode(table, big) | Table、バイト列 |
+| notebook | decode、create、edit、load、save、text、topics | Book、本文、見出しの段落番号など |
+| procedure | parse、scripts、windows、replace_script | Source、Window 配列、編集後の Archive など |
 | document | decode(raw, encoding)、encode(text, encoding) | 文字列、バイト列 |
 
 IBW の decode、encode_order、encode_legacy、packed の waves、variables の decode と encode には、末尾に `_with` を付け、最後の引数に[文字コード](text.md)を追加する版があります。
@@ -28,15 +30,15 @@ IBW の decode、encode_order、encode_legacy、packed の waves、variables の
 | checksum mismatch | ヘッダの破損や形式を確認。チェックサムは全データの完全性を保証しません |
 | invalid UTF-8 | 保存元の文字コードを指定して再読込 |
 | wrong ITX field count | 次元の積、Wave 数、複素数の実部・虚部を確認 |
-| unsupported X command | データと対応するメタデータだけを ITX に再出力 |
+| unsupported X command | itx.inspect で該当行とエラーを確認 |
 | invalid packed record length | バイト順とファイルの欠落を確認 |
 | already exists | 保存先を未使用の名前に変更 |
 
-ファイル全体をメモリに展開します。巨大な実験では必要メモリがファイルサイズを大きく超えます。文字列変換は Shiki 標準ライブラリのサイズ制限にも従います。独自バイナリの書式付きノートブックやグラフの描画、マクロ実行には対応しません。
+ファイル全体をメモリに展開します。巨大な実験では必要メモリがファイルサイズを大きく超えます。文字列変換は Shiki 標準ライブラリのサイズ制限にも従います。[IFN・IHF の編集](notebook.md) と [HTML 復元・Igor 連携](restore.md) の範囲も確認してください。
 
 ## 動作検証
 
-[Shiki 0.14.3](https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3) の Linux x86_64 で検証しています。Igor Pro 本体での開閉試験は未実施です。
+[Shiki 0.14.3](https://github.com/ks250206/shiki-lang/releases/tag/v0.14.3) の Linux x86_64 で検証しています。[Igor Pro 10.05 と公式配布サンプル 652 件での検証](restore.md) も実施しました。
 
 ~~~sh
 shiki test --frontend stage0
@@ -62,4 +64,4 @@ node tests/web.mjs
 
 ### Igor Pro での確認用ファイル
 
-[検査用プロシージャ](samples/check.ipf) は実機試験用の未確認コードです。新しい実験に [current.ibw](samples/current.ibw) を読み込み、プロシージャを追加して `ShikigorCheck(current)` を実行する想定です。別の新規実験で [current.itx](samples/current.itx) にも同じ検査を行います。検査項目は形状、スケール、単位、ラベル、6 点の値です。再保存した IBW の値とメタデータは shikigor で再度確認してください。
+[検査用プロシージャ](samples/check.ipf) は Igor Pro 10.05 で確認しました。新しい実験に [current.ibw](samples/current.ibw) を読み込み、プロシージャを追加して `ShikigorCheck(current)` を実行する想定です。別の新規実験で [current.itx](samples/current.itx) にも同じ検査を行います。検査項目は形状、スケール、単位、ラベル、6 点の値です。再保存した IBW の値とメタデータは shikigor で再度確認してください。

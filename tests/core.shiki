@@ -94,7 +94,8 @@ import shikigor.binary as b
 @test fn encoded_text() {
   let x = w.Wave { name: "測定", shape: [2], kind: 0, text: ["電圧", "電流"], note: "日本", .. }
   let raw = ibw.encode_order_with(x, false, "shift_jis").unwrap()
-  assert ibw.decode(raw).is_err()
+  assert ibw.decode(raw).unwrap().text == x.text
+  assert ibw.decode_with(raw, "utf-8").is_err()
   let y = ibw.decode_with(raw, "shift_jis").unwrap()
   assert y.text == x.text && y.note == x.note && y.name == x.name
 }

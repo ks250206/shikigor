@@ -1,0 +1,12 @@
+import shikigor.notebook as nb
+
+async fn main() -> Result[Unit, String] effects { Async, FileSystem } {
+  let book = nb.create([
+    nb.Section { title: "Shikigor", body: "Igor Pro data exchange\n測定データを読み書きします。" },
+    nb.Section { title: "Waves", body: "current: 3 rows, 2 columns\nUnit: mA" },
+  ])?
+  (await nb.save("guide.ihf", book))?
+  let log = await nb.load("log.ifn")?
+  let changed = nb.edit(log, 1, "Reading: 25\r")?
+  await nb.save("edited.ifn", changed)
+}

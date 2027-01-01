@@ -63,13 +63,15 @@ fn decimal(x: F64) -> String {
   x.to_string()
 }
 
-struct Header { kind: Int, shape: Array[Int], names: Array[String] }
+struct Header { overwrite: Bool, kind: Int, shape: Array[Int], names: Array[String] }
 
 fn header(line: String) -> Result[Header, String] {
   let t = tokens(line, true)?
   if t.is_empty() || t[0].to_upper() != "WAVES" {
     return Err("expected WAVES")
   }
+  let mut overwrite = false
+  let mut real = false
   let mut typed = false
   let mut base = 2
   let mut complex = false
@@ -78,7 +80,7 @@ fn header(line: String) -> Result[Header, String] {
   let mut names: Array[String] = []
   for i in 1..<t.len() {
     let flag = t[i].to_upper()
-    if flag == "/O" {} else if flag.starts_with("/N=") {
+    if flag == "/O" { overwrite = true } else if flag == "/R" { real = true } else if flag.starts_with("/N=") {
       if !shape.is_empty() {
         return Err("duplicate /N")
       }
@@ -97,12 +99,12 @@ fn header(line: String) -> Result[Header, String] {
       }
     } else { names = names.push(t[i]) }
   }
-  if names.is_empty() || unsigned && base < 8 || complex && (base == 0 || base == 128) {
+  if names.is_empty() || real && complex || shape.len() > 1 && names.len() > 1 || unsigned && base < 8 || complex && (base == 0 || base == 128) {
     return Err("invalid WAVES declaration")
   }
   if unsigned { base += 64 }
   if complex { base += 1 }
-  Ok(Header { kind: base, shape, names })
+  Ok(Header { overwrite, kind: base, shape, names })
 }
 
 // ITX prints rows across columns. IBW stores rows contiguously.
@@ -218,7 +220,130 @@ fn metadata(xs: Array[w.Wave], t: Array[String]) -> Result[Array[w.Wave], String
   Ok(result)
 }
 
+// Quoted semicolons and argument lists belong to the enclosing statement.
+pub fn split_line(line: String, commands: Bool) -> Array[String] {
+  let mut out: Array[String] = []
+  let mut part = ""
+  let mut quote = ""
+  let mut escaped = false
+  let mut slash = false
+  let mut depth = 0
+  for ch in line.chars() {
+    let c = ch.to_string()
+    if slash {
+      if c == "/" {
+        return out.push(part.trim())
+      }
+      part += "/"
+      slash = false
+    }
+    if quote != "" {
+      if escaped { escaped = false }
+      else if c == "\\" { escaped = true }
+      else if c == quote { quote = "" }
+      part += c
+    } else if c == "/" { slash = true }
+    else if commands && c == ";" && depth == 0 {
+      out = out.push(part.trim())
+      part = ""
+    } else {
+      if c == "'" || c == "\"" { quote = c }
+      if c == "(" || c == "[" || c == "{" { depth += 1 }
+      if c == ")" || c == "]" || c == "}" { depth -= 1 }
+      part += c
+    }
+  }
+  if slash { part += "/" }
+  out.push(part.trim())
+}
+
+fn resolve(folder: String, name: String) -> String {
+  if name.to_lower().starts_with("root:") {
+    return name.substring(5, name.len()).unwrap()
+  }
+  let mut prefix = folder
+  let mut rest = name
+  if rest.starts_with(":") {
+    rest = rest.strip_prefix(":").unwrap()
+    while rest.starts_with(":") {
+      if prefix != "" {
+        let parts = prefix.split(":")
+        prefix = parts.take(parts.len() - 2).join(":")
+        if prefix != "" { prefix += ":" }
+      }
+      rest = rest.strip_prefix(":").unwrap()
+    }
+  }
+  prefix + rest
+}
+
+fn find(xs: Array[w.Wave], name: String) -> Int {
+  for i in 0..<xs.len() {
+    if xs[i].name.to_lower() == name.to_lower() {
+      return i
+    }
+  }
+  -1
+}
+
+fn put(xs: Array[w.Wave], x: w.Wave, overwrite: Bool) -> Result[Array[w.Wave], String] {
+  let i = find(xs, x.name)
+  if i < 0 {
+    return Ok(xs.push(x))
+  }
+  if overwrite {
+    return Ok(xs.set(i, x))
+  }
+  Err("duplicate wave name")
+}
+
+fn apply_command(xs: Array[w.Wave], cmd: Array[String], folder: String) -> Result[Array[w.Wave], String] {
+  let op = cmd[0].to_lower()
+  if op == "rename" || op == "duplicate" || op == "duplicate/o" {
+    if cmd.len() != 3 {
+      return Err("expected source and destination")
+    }
+    let i = find(xs, resolve(folder, cmd[1]))
+    let name = resolve(folder, cmd[2])
+    if i < 0 || name.is_empty() || name.ends_with(":") {
+      return Err("invalid wave reference")
+    }
+    let x = xs[i]
+    let y = w.Wave { name, ..x }
+    if op != "rename" {
+      return put(xs, y, op == "duplicate/o")
+    }
+    let dest = find(xs, name)
+    if dest >= 0 && dest != i {
+      return Err("duplicate wave name")
+    }
+    return Ok(xs.set(i, y))
+  }
+  if op == "killwaves" || op == "killwaves/z" {
+    if cmd.len() < 2 {
+      return Err("expected wave name")
+    }
+    let mut kept = xs
+    for j in 1..<cmd.len() {
+      let i = find(kept, resolve(folder, cmd[j]))
+      if i < 0 && op == "killwaves" {
+        return Err("unknown wave")
+      }
+      if i >= 0 { kept = kept.take(i).concat(kept.slice(i + 1, kept.len()).unwrap()) }
+    }
+    return Ok(kept)
+  }
+  let start = if op.starts_with("setscale") { 5 } else { if op == "setdimlabel" { 4 } else { 1 } }
+  let mut args = cmd
+  for i in start..<cmd.len() {
+    if start != 1 || i == 1 { args = args.set(i, resolve(folder, cmd[i])) }
+  }
+  metadata(xs, args)
+}
+
+pub struct Statement { pub line: Int, pub source: String, pub applied: Bool, pub error: String }
 pub struct Document {
+  pub statements: Array[Statement],
   pub source: String, pub waves: Array[w.Wave], pub commands: Array[String],
 }
 
@@ -239,12 +364,15 @@ fn parse(source: String, strict: Bool) -> Result[Document, String] {
   }
   let lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
   let mut result: Array[w.Wave] = []
-  let mut names: Array[String] = []
+  let mut statements: Array[Statement] = []
+  let mut folder = ""
+  let mut row = 0
   let mut state = 0
-  let mut h = Header { kind: 2, shape: [], names: [] }
+  let mut h = Header { overwrite: false, kind: 2, shape: [], names: [] }
   let mut fields: Array[String] = []
   for raw in lines {
-    let line = raw.trim()
+    row += 1
+    let line = split_line(raw, false)[0]
     if !line.is_empty() && !line.starts_with("//") {
       let upper = line.to_upper()
       if state == 0 {
@@ -259,7 +387,7 @@ fn parse(source: String, strict: Bool) -> Result[Document, String] {
         state = 3
       } else if state == 3 {
         if upper == "END" {
-          result = result.concat(block(h, fields)?)
+          for x in block(h, fields)? { result = put(result, x, h.overwrite)? }
           fields = []
           state = 1
         } else {
@@ -267,37 +395,61 @@ fn parse(source: String, strict: Bool) -> Result[Document, String] {
         }
       } else if upper.starts_with("X") {
         let rest = line.substring(1, line.len()).unwrap()
-        let mut cmd: Array[String] = []
         let mut opaque = false
-        for part in tokens(rest, false)?.push(separator()) {
-          if part == separator() {
-            if !cmd.is_empty() && !strict && !["note", "note/k", "setformula", "setdimlabel", "setscale", "setscale/i", "setscale/p"].contains(cmd[0].to_lower()) {
-              opaque = true
-            } else {
-              result = metadata(result, cmd)?
+        for source_part in split_line(rest, true) {
+          if !source_part.is_empty() {
+            let mut cmd: Array[String] = []
+            for part in tokens(source_part, false)? {
+              if part.starts_with("/") && cmd.len() == 1 { cmd = [cmd[0] + part] }
+              else { cmd = cmd.push(part) }
             }
-            cmd = []
-          } else if part.starts_with("/") && cmd.len() == 1 {
-            cmd = [cmd[0] + part]
-          } else { cmd = cmd.push(part) }
+            if cmd.is_empty() {
+              return Err("empty X command")
+            }
+            let op = cmd[0].to_lower()
+            let mut error = ""
+            if ["setdatafolder", "newdatafolder", "newdatafolder/o", "newdatafolder/s", "newdatafolder/o/s", "newdatafolder/s/o"].contains(op) {
+              if cmd.len() != 2 || cmd[1].contains("$") || cmd[1].contains("(") { error = "expected literal folder" }
+              else if op == "setdatafolder" || op.contains("/s") {
+                folder = resolve(folder, cmd[1])
+                if folder != "" && !folder.ends_with(":") { folder += ":" }
+              }
+            } else {
+              match apply_command(result, cmd, folder) {
+                Ok(updated) => { result = updated },
+                Err(e) => { error = e },
+              }
+            }
+            if error != "" {
+              if strict {
+                return Err(error)
+              }
+              opaque = true
+            }
+            statements = statements.push(Statement { line: row, source: source_part, applied: error == "", error })
+          }
         }
         if opaque { commands = commands.push(raw) }
       } else {
         h = header(line)?
+        let mut names: Array[String] = []
         for name in h.names {
-          if names.contains(name.to_lower()) {
+          let full = resolve(folder, name)
+          for existing in names { if existing.to_lower() == full.to_lower() {
             return Err("duplicate wave name")
           }
-          names = names.push(name.to_lower())
+          }
+          names = names.push(full)
         }
+        h = Header { names, ..h }
         state = 2
       }
     }
   }
-  if state != 1 || result.is_empty() {
+  if state != 1 || result.is_empty() && statements.is_empty() {
     return Err("incomplete ITX file")
   }
-  Ok(Document { source, waves: result, commands })
+  Ok(Document { source, waves: result, commands, statements })
 }
 
 fn quoted(s: String) -> String {
@@ -329,11 +481,21 @@ pub fn encode(xs: Array[w.Wave]) -> Result[String, String] {
   let mut names: Array[String] = []
   for x in xs {
     w.validate(x)?
-    let name = identifier(x.name)?
-    if names.contains(name.to_lower()) {
+    let parts = x.name.split(":")
+    for part in parts { if part.is_empty() {
+      return Err("empty data folder or wave name")
+    }
+    }
+    if parts.len() > 1 {
+      for i in 0..<parts.len() - 1 {
+        out += "X NewDataFolder/O/S :" + identifier(parts[i])? + "\n"
+      }
+    }
+    let name = identifier(parts[parts.len() - 1])?
+    if names.contains(x.name.to_lower()) {
       return Err("duplicate wave name")
     }
-    names = names.push(name.to_lower())
+    names = names.push(x.name.to_lower())
     let mut dims: Array[String] = []
     for n in x.shape { dims = dims.push(n.to_string()) }
     out += "WAVES" + flags(x.kind) + "/N=(" + dims.join(",") + ") " + name + "\nBEGIN\n"
@@ -368,6 +530,7 @@ pub fn encode(xs: Array[w.Wave]) -> Result[String, String] {
     }
     if x.formula != "" { out += "X SetFormula " + name + "," + quoted(x.formula) + "\n" }
     if x.note != "" { out += "X Note " + name + "," + quoted(x.note) + "\n" }
+    for i in 1..<parts.len() { out += "X SetDataFolder ::\n" }
   }
   if out.contains(separator()) {
     return Err("NUL in ITX")

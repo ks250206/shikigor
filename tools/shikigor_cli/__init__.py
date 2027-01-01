@@ -10,11 +10,21 @@ import numpy as np
 
 from .binary import array, copy_range, exact, header, pack, records, unpack
 from .convert import convert, load, plot
+from .notebooks import book, replace
+from .render import native, render
 from .scripts import bundle, outline, script
 
 
 def inspect(path, encoding, tree=False):
     ext = path.suffix.lower()
+    if ext in (".ihf", ".ifn"):
+        data = book(path.read_bytes(), encoding)
+        if tree:
+            return [
+                {"index": i, "title": data["paragraphs"][i]["text"].strip()}
+                for i in data["topics"]
+            ]
+        return data
     if ext == ".ibw":
         return header(path, encoding)
     if ext in (".pxp", ".pxt"):
@@ -37,7 +47,7 @@ def inspect(path, encoding, tree=False):
         return result
     if ext in (".uxp", ".uxt"):
         return bundle(path, None, encoding)
-    if ext in (".ipf", ".ihf", ".ifn", ".itx"):
+    if ext in (".ipf", ".itx"):
         return script(path, encoding)
     raise ValueError("expected an Igor file")
 
@@ -64,9 +74,12 @@ def extract(src, dst, encoding, index, recover):
 
 def main():
     parser = argparse.ArgumentParser(prog="shikigor")
-    parser.add_argument("--version", action="version", version="0.2.0")
+    parser.add_argument("--version", action="version", version="0.3.0")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for cmd in (
+        "native",
+        "render",
+        "edit",
         "info",
         "tree",
         "validate",
@@ -82,8 +95,19 @@ def main():
     ):
         p = sub.add_parser(cmd)
         p.add_argument("input", type=Path)
-        p.add_argument("--encoding", default="utf-8")
-        if cmd not in ("info", "tree", "validate"):
+        p.add_argument("--encoding", default=None)
+        if cmd == "native":
+            p.add_argument("--app", type=Path, required=True)
+            p.add_argument(
+                "--trust",
+                action="store_true",
+                required=True,
+                help="Allow Igor to run embedded commands in this trusted document",
+            )
+        if cmd == "edit":
+            p.add_argument("--paragraph", type=int, required=True)
+            p.add_argument("--text", required=True)
+        if cmd not in ("native", "info", "tree", "validate"):
             p.add_argument("output", type=Path)
         if cmd in ("extract", "repair"):
             p.add_argument("--index", type=int)
@@ -97,13 +121,26 @@ def main():
             )
     args = parser.parse_args()
     src, cmd, encoding = args.input, args.cmd, args.encoding
+    legacy = encoding or "mac_roman"
+    encoding = encoding or (
+        legacy if src.suffix.lower() in (".ihf", ".ifn") else "utf-8"
+    )
     dst = getattr(args, "output", None)
     try:
-        if cmd in ("info", "tree"):
+        if cmd == "native":
+            result = native(src, args.app)
+        elif cmd == "render":
+            result = render(src, dst, encoding, legacy)
+        elif cmd == "edit":
+            updated = replace(src.read_bytes(), legacy, args.paragraph, args.text)
+            with dst.open("xb") as f:
+                f.write(updated)
+            result = {"paragraph": args.paragraph}
+        elif cmd in ("info", "tree"):
             result = inspect(src, encoding, cmd == "tree")
         elif cmd == "validate":
-            if src.suffix.lower() not in (".ibw", ".pxp", ".pxt"):
-                raise ValueError("validate supports IBW/PXP/PXT")
+            if src.suffix.lower() not in (".ibw", ".pxp", ".pxt", ".ifn", ".ihf"):
+                raise ValueError("validate supports IBW/PXP/PXT/IFN/IHF")
             inspect(src, encoding)
             result = {"structure": "ok"}
         elif cmd in ("repair", "extract"):

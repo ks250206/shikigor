@@ -79,22 +79,23 @@ pub fn wave_record(x: w.Wave, big: Bool) -> Result[Record, String] {
 }
 
 pub fn waves(archive: Archive) -> Result[Array[Entry], String] {
-  waves_with(archive, "utf-8")
+  waves_with(archive, "auto")
 }
 
 pub fn waves_with(archive: Archive, encoding: String) -> Result[Array[Entry], String] {
+  let folder_encoding = if encoding == "auto" { "utf-8" } else { encoding }
   let mut folders: Array[String] = []
   let mut entries: Array[Entry] = []
   for i in 0..<archive.records.len() {
     let r = archive.records[i]
     if !r.superseded {
       let a = r.data
-      if r.kind == 9 { folders = folders.push(b.string(a, 0, a.len(), encoding)?) }
+      if r.kind == 9 { folders = folders.push(b.string(a, 0, a.len(), folder_encoding)?) }
       if r.kind == 101 {
         if a.len() < 4 || b.uint(a, 0, 4, archive.big) != a.len() - 4 {
           return Err("invalid long folder")
         }
-        folders = folders.push(b.string(a, 4, a.len() - 4, encoding)?)
+        folders = folders.push(b.string(a, 4, a.len() - 4, folder_encoding)?)
       }
       if r.kind == 10 {
         if folders.is_empty() {

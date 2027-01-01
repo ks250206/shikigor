@@ -1,0 +1,12 @@
+import std.fs
+import shikigor.notebook as nb
+
+async fn main() -> Result[Unit, String] effects { Async, FileSystem, Console } {
+  let list = await fs.list("books")?
+  for file in list {
+    let path = "books/" + file
+    let book = await nb.load(path)?
+    println((file, book.version, book.paragraphs.len(), nb.topics(book).len()))
+  }
+  Ok(())
+}

@@ -29,8 +29,9 @@ pub fn count(shape: Array[Int]) -> Result[Int, String] {
     return Err("expected 1 to 4 dimensions")
   }
   let mut n = 1
-  for size in shape {
-    if size < 0 || size > 2147483647 || size == 0 && shape.len() != 1 {
+  for d in 0..<shape.len() {
+    let size = shape[d]
+    if size < 0 || size > 2147483647 || size == 0 && d != 0 {
       return Err("invalid dimension")
     }
     n *= size

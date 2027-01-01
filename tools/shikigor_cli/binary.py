@@ -61,7 +61,7 @@ def info(f, offset, length, encoding="utf-8"):
     shape = [n] if old else list(struct.unpack_from(e + "4I", raw, 132))
     while len(shape) > 1 and shape[-1] == 0:
         shape.pop()
-    if (len(shape) > 1 and 0 in shape) or math.prod(shape) != n or nbytes < 0:
+    if 0 in shape[1:] or math.prod(shape) != n or nbytes < 0:
         raise ValueError("IBW size / shape mismatch")
     sections = (
         [num(6) if v >= 2 else 0, num(10) if v == 3 else 0]
@@ -141,7 +141,7 @@ def write_wave(path, a, name="wave"):
         key not in CODES
         or not 1 <= a.ndim <= 4
         or a.nbytes > 2147483327
-        or (a.size == 0 and a.ndim != 1)
+        or 0 in a.shape[1:]
     ):
         raise ValueError("unsupported array dtype or dimensions")
     name = name.encode()
@@ -150,6 +150,8 @@ def write_wave(path, a, name="wave"):
     b = bytearray(384)
     struct.pack_into("<HHi", b, 0, 5, 0, 320 + a.nbytes)
     struct.pack_into("<iH", b, 76, a.size, CODES[key])
+    b[87:90] = bytes([1, 1, 1])
+    b[294:296] = bytes([1, 1])
     struct.pack_into("<H", b, 90, 1)
     b[92 : 92 + len(name)] = name
     struct.pack_into("<" + "i" * a.ndim, b, 132, *a.shape)

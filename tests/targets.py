@@ -32,3 +32,39 @@ for target in ["interpreter", "native", "wasm"]:
             work / ("copy.ibw" if example == "index" else "current.ibw")
         ).read_bytes() == (root / "docs/samples/current.ibw").read_bytes()
         print(target, "OK", flush=True)
+
+with tempfile.TemporaryDirectory() as path:
+    work = Path(path)
+    samples = root / "docs/samples"
+    shutil.copy(samples / "log.ifn", work)
+    for example in ["author", "notebook"]:
+        if example == "notebook":
+            (work / "books").mkdir()
+            for source in (
+                work / "edited.ifn",
+                work / "guide.ihf",
+                samples / "compiled.ihf",
+            ):
+                shutil.copy(source, work / "books")
+        project = root / "examples" / example
+        shutil.copy(project / "policy.json", work)
+        subprocess.run(
+            [
+                "shiki",
+                "run",
+                project,
+                "--frontend",
+                "stage0",
+                "--target",
+                "native",
+                "--policy",
+                "policy.json",
+            ],
+            cwd=work,
+            check=True,
+        )
+    assert (work / "guide.ihf").read_bytes() == (samples / "guide.ihf").read_bytes()
+    assert (work / "edited.ifn").read_bytes() == (
+        samples / "log.ifn"
+    ).read_bytes().replace(b"Reading: 12", b"Reading: 25")
+    print("IFN and IHF OK")

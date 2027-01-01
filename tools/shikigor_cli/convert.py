@@ -22,7 +22,7 @@ def shiki(source, dest):
         work = Path(t)
         (work / "src").mkdir()
         (work / "shiki.toml").write_text(
-            '[package]\nname="exchange"\nversion="0.2.0"\nedition="2026"\n[dependencies]\nshikigor={path='
+            '[package]\nname="exchange"\nversion="0.3.0"\nedition="2026"\n[dependencies]\nshikigor={path='
             + json.dumps(root.as_posix())
             + "}\n"
         )

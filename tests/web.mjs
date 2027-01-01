@@ -19,3 +19,17 @@ for(const [i,r] of records.entries()){
   assert.equal(s.split("\n")[4],["256","48,40","48,40,6"][i]);
 }
 await assert.rejects(catalog(new File([new Uint8Array([1])],"bad.pxp")));
+
+import {notebook} from "../docs/assets/shiki.mjs";
+for(const name of ["guide.ihf","compiled.ihf","log.ifn"]){
+  const raw=readFileSync("docs/samples/"+name).toString("base64");
+  const lines=notebook(raw,"mac_roman",-1,"").split("\n");
+  assert.equal(lines[0],"2");
+  if(name==="log.ifn"){
+    const edit=notebook(raw,"mac_roman",1,"Reading: 25\r");
+    assert.equal(notebook(edit,"mac_roman",1,"Reading: 12\r"),raw);
+    assert.match(notebook(raw,"mac_roman",1,"x"),/^!/);
+  }else{
+    assert.equal(Buffer.from(lines[4].split(" ")[1],"base64").toString(),"測定データを読み書きします。\r");
+  }
+}

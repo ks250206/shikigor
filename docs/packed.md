@@ -79,6 +79,6 @@ shikigor validate rebuilt.pxp
 
 `import shikigor.procedure as proc` として `proc.parse(text)` は元の source、includes、関数やウィンドウの items、その他の commands を返します。`proc.scripts(archive, "latin1")` は有効な種別 4・5 を抽出します。items の declaration と body に Timer、Graph、Table、Layout などの再作成命令が含まれることがあります。
 
-CLI の info では Window 宣言に含まれる Display、AppendToGraph、Edit、NewLayout、SetAxis などを位置付きで列挙します。これらは静的な解析結果です。条件コンパイルの評価、マクロの実行、Igor Pro の画面の再現は行いません。
+CLI の info は Window 宣言と再作成命令を行番号付きで列挙します。render はグラフ、表、レイアウト、パネルの一部を HTML に変換します。詳しくは [ウィンドウ復元と Igor 連携](restore.md) を参照してください。
 
-.ifn は書式付きノートブック、.ihf はヘルプです。info はテキストのトピック候補、NUL を含むファイルでは可読な文字列断片を抽出します。書式の構造解析や編集には対応しません。参照先の原本は bundle でバイト単位でコピーできます。
+.ifn は書式付きノートブック、.ihf はヘルプです。[ブラウザでの検索、段落編集と新規作成](notebook.md) に対応します。

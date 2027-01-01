@@ -22,3 +22,13 @@
 #viewer canvas{width:100%;display:block;background:white;border-radius:.35rem;margin-top:.6rem}
 #viewer pre{overflow:auto;max-height:12rem}
 #viewer strong,#vlist button{overflow-wrap:anywhere;text-align:left}
+#book{padding:1rem;border:1px solid #b2d0cd;border-radius:.5rem;background:#f6fbfa;font-size:.76rem}
+#book input,#book select{max-width:100%;border:1px solid #a8bfbe;background:white;padding:.35rem;border-radius:.22rem}
+#book output{display:block;margin:.65rem 0;color:#376669}
+#reading{background:white;max-height:19rem;overflow:auto;padding:.5rem;border:1px solid #d3e4e1;margin:.45rem 0}
+#reading button{display:block;text-align:left;padding:.24rem .5rem;white-space:pre-wrap;overflow-wrap:anywhere;width:100%;cursor:pointer}
+#reading button:hover,#reading button:focus{background:#e8f5f2}
+#reading .topic{color:#00685d;font-weight:700;font-size:.9rem;border-bottom:1px solid #d3e4e1}
+#book #replace{width:60%}
+#book #update{color:white;background:#00695c;border-radius:.24rem;padding:.34rem .7rem;cursor:pointer}
+#book #update:disabled{opacity:.55;cursor:default}

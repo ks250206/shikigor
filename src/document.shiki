@@ -11,6 +11,7 @@ pub fn decode(raw: Array[Int], encoding: String) -> Result[String, String] {
     "shift_jis" => bytes.from_shift_jis(raw),
     "windows-1252" => bytes.from_windows1252(raw),
     "latin1" => bytes.from_latin1(raw),
+    "mac_roman" => mac_decode(raw),
     _ => Err("unknown text encoding"),
   }
 }
@@ -21,6 +22,7 @@ pub fn encode(text: String, encoding: String) -> Result[Array[Int], String] {
     "shift_jis" => bytes.to_shift_jis(text),
     "windows-1252" => bytes.to_windows1252(text),
     "latin1" => bytes.to_latin1(text),
+    "mac_roman" => mac_encode(text),
     _ => Err("unknown text encoding"),
   }
 }
@@ -31,4 +33,37 @@ pub async fn load(path: String, encoding: String) -> Result[String, String] effe
 
 pub async fn save(path: String, text: String, encoding: String) -> Result[Unit, String] effects { Async, FileSystem } {
   await fs.write_bytes(path, encode(text, encoding)?)
+}
+
+// Macintosh Roman high bytes, in byte order.
+fn high() -> Array[Char] { "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ".chars().collect() }
+
+fn mac_decode(raw: Array[Int]) -> Result[String, String] {
+  let chars = high()
+  let mut out = ""
+  for v in raw {
+    if v < 0 || v > 255 {
+      return Err("invalid byte")
+    }
+    let c = if v < 128 { Char.from_int(v).unwrap() } else { chars[v - 128] }
+    out += c.to_string()
+  }
+  Ok(out)
+}
+
+fn mac_encode(text: String) -> Result[Array[Int], String] {
+  let chars = high()
+  let mut out: Array[Int] = []
+  for c in text.chars() {
+    if c.to_int() < 128 { out = out.push(c.to_int()) }
+    else {
+      let mut i = 0
+      while i < chars.len() && chars[i] != c { i += 1 }
+      if i == chars.len() {
+        return Err("not representable in MacRoman")
+      }
+      out = out.push(i + 128)
+    }
+  }
+  Ok(out)
 }

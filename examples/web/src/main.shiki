@@ -1,3 +1,4 @@
+import shikigor.notebook as nb
 import shikigor.ibw as ibw
 import shikigor.itx as itx
 import std.bytes
@@ -44,4 +45,21 @@ fn inspect(input: String, encoding: String) -> Result[String, String] {
 
 pub fn preview(input: String, encoding: String) -> String {
   match inspect(input, encoding) { Ok(s) => s, Err(e) => "!" + e }
+}
+
+fn read_book(input: String, legacy: String, index: Int, value: String) -> Result[String, String] {
+  let book = nb.decode_with(bytes.from_base64(input)?, legacy)?
+  if index >= 0 {
+    let changed = nb.edit(book, index, value)?
+    return bytes.base64(changed.raw)
+  }
+  let mut out = [book.version.to_string(), book.encoding]
+  for p in book.paragraphs {
+    out = out.push(label(p.style)? + " " + label(p.text)? + " " + p.runs.len().to_string())
+  }
+  Ok(out.join("\n"))
+}
+
+pub fn notebook(input: String, legacy: String, index: Int, value: String) -> String {
+  match read_book(input, legacy, index, value) { Ok(s) => s, Err(e) => "!" + e }
 }

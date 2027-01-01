@@ -38,3 +38,13 @@ import shikigor.wave as w
   assert doc.source == s && doc.commands == ["X Display a"] && doc.waves[0].note == ""
   assert t.decode(s).is_err()
 }
+
+@test fn commands_and_folders() {
+  let s = "IGOR\nX // don't parse\nX NewDataFolder/O/S root:trial\nWAVES/R a\nBEGIN\n1\nEND\nWAVES/O/D A\nBEGIN\n2 // second\nEND\nX Note a,\"a;//b\"; Duplicate a,b; Rename b,c; KillWaves a\nX SetDataFolder ::; SetScale/P x,1,2,\"s\",trial:c"
+  let x = t.decode(s).unwrap()[0]
+  assert x.name == "trial:c" && x.real == [2.0] && x.note == "a;//b" && x.axes[0].step == 2.0
+  assert t.decode(t.encode([x]).unwrap()).unwrap()[0].name == "trial:c"
+  let d = t.inspect("IGOR\nX Display data; Run(\"a;b\") // text").unwrap()
+  assert d.statements.len() == 2 && d.statements[1].line == 2 && !d.statements[0].applied
+  assert t.decode("IGOR\nWAVES/C/R x\nBEGIN\n1 2\nEND").is_err()
+}

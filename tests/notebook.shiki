@@ -1,0 +1,46 @@
+import shikigor.notebook as nb
+import shikigor.binary as b
+import shikigor.wave as w
+import shikigor.ibw as ibw
+import shikigor.document as doc
+
+@test fn notebook() {
+  for big in [true, false] {
+    let mut raw = b.word(2, 2, big).concat(b.zeros(420))
+    for n in [612, 4, 616, 122, 602, 10] { raw = raw.concat(b.word(n, 4, big)) }
+    raw = raw.concat(b.zeros(156)).concat(b.word(4, 2, big)).concat(b.word(0, 2, big)).concat(b.word(4, 2, big))
+    raw = raw.concat([65, 66, 67, 13]).concat(b.word(602, 4, big)).concat(b.word(1, 2, big)).concat([84, 111, 112, 105, 99]).concat(b.zeros(115))
+    let book = nb.decode(raw).unwrap()
+    assert nb.topics(book) == [0]
+    assert nb.text(book) == "ABC\n"
+    let changed = nb.edit(book, 0, "XYZ\r").unwrap()
+    assert nb.text(changed) == "XYZ\n"
+    assert nb.edit(changed, 0, "ABC\r").unwrap().raw == raw
+    assert nb.edit(book, 0, "a").is_err()
+    assert nb.decode(raw.take(737)).is_err()
+    assert nb.decode(raw.set(612, 255)).is_err()
+  }
+  assert doc.decode([165], "mac_roman") == Ok("•")
+  assert doc.encode("•", "mac_roman") == Ok([165])
+}
+
+@test fn zero_rows() {
+  let x = w.Wave { name: "blank", shape: [0, 6], .. }
+  let raw = ibw.encode(x).unwrap()
+  assert ibw.decode(raw).unwrap().shape == [0, 6]
+}
+
+@test fn mixed_encoding() {
+  let x = w.Wave { name: "日本", kind: 0, shape: [1], text: ["計測"], note: "測定", .. }
+  let raw = ibw.encode_order_with(x, false, "shift_jis").unwrap()
+  let updated = ibw.replace_note(raw, "測定 µ", "utf-8").unwrap()
+  assert updated[89] == 1 && updated[295] == 4 && updated[87] == 4
+  let y = ibw.decode(updated).unwrap()
+  assert y.name == x.name && y.text == x.text && y.note == "測定 µ"
+}
+
+@test fn authored_help() {
+  let doc = nb.create([nb.Section { title: "計測", body: "温度\n圧力" }, nb.Section { title: "単位", body: "Pa" }]).unwrap()
+  assert nb.topics(doc) == [0, 3]
+  assert nb.text(doc) == "•\t計測\n温度\n圧力\n•\t単位\nPa\n"
+}

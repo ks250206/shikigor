@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 DECL = re.compile(
-    r"^\s*(?:(?:static|threadsafe|override)\s+)*(function|macro|proc|window|structure|menu)(?:/\w+)*\s+([^\s(]+)(?:.*?:\s*(Graph|Table|Layout|Notebook)\b)?",
+    r"^\s*(?:(?:static|threadsafe|override)\s+)*(function|macro|proc|window|structure|menu)(?:/\w+)*\s+([^\s(]+)(?:.*?:\s*(Graph|Table|Layout|Notebook|Panel|Gizmo)\b)?",
     re.IGNORECASE,
 )
 REF = re.compile(
@@ -13,7 +13,7 @@ REF = re.compile(
     re.IGNORECASE,
 )
 COMMAND = re.compile(
-    r"^\s*(Display|AppendToGraph|AppendImage|Edit|AppendToTable|NewLayout|AppendLayoutObject|OpenNotebook|NewNotebook|SetAxis|ModifyGraph|Label|TextBox|Legend|DoWindow|MoveWindow)\b(.*)",
+    r"^\s*(Display|AppendToGraph|AppendImage|Edit|AppendToTable|NewLayout|AppendLayoutObject|Layout|AppendToLayout|Append|NewPanel|GroupBox|Button|CheckBox|SetVariable|PopupMenu|TitleBox|Slider|ListBox|ValDisplay|DrawLine|DrawRect|DrawText|OpenNotebook|NewNotebook|SetAxis|ModifyGraph|Label|TextBox|Legend|DoWindow|MoveWindow)\b(.*)",
     re.IGNORECASE,
 )
 
@@ -34,7 +34,7 @@ def outline(text):
             if kind.lower() == "window":
                 current = {"name": name, "type": window, "commands": []}
                 result["windows"].append(current)
-        if re.match(r"^\s*end\b", line, re.IGNORECASE):
+        if re.match(r"^\s*end(?:macro)?\b", line, re.IGNORECASE):
             current = None
         if m := REF.match(line):
             result["references"].append(m.group(1))

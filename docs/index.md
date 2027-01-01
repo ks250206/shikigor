@@ -4,7 +4,7 @@
 
 [実験例を開く](viewer.md){ .md-button .md-button--primary } [IBW ⇄ ITX](convert.md){ .md-button }
 
-[English guide](en.md) · [解析チュートリアル](analysis.md) · [大規模ファイルと CLI](large.md)
+[IFN・IHF を編集](notebook.md) · [ウィンドウ復元と検証結果](restore.md) · [English guide](en.md) · [解析チュートリアル](analysis.md) · [大規模ファイルと CLI](large.md)
 
 ## 3 形式で同じデータを見る
 

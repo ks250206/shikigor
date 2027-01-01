@@ -1,0 +1,185 @@
+module notebook
+
+import binary as b
+import document
+import std.fs
+import std.bytes
+
+// IFN and IHF share the same paragraph store. Offsets refer to bytes, not
+// Unicode scalar values. Keep all unknown fields in the original byte image.
+pub struct Ruler { pub id: Int, pub name: String, pub offset: Int }
+pub struct Run { pub start: Int, pub fields: Array[Int] }
+pub struct Paragraph {
+  pub offset: Int, pub length: Int, pub index_flags: Int, pub flags: Int,
+  pub ruler: Int, pub style: String, pub text: String, pub runs: Array[Run],
+}
+pub struct Book {
+  pub raw: Array[Int], pub version: Int, pub big: Bool, pub encoding: String,
+  pub rulers: Array[Ruler], pub paragraphs: Array[Paragraph],
+}
+
+pub fn decode_with(raw: Array[Int], legacy: String) -> Result[Book, String] {
+  b.check(raw)?
+  if raw.len() < 602 {
+    return Err("short notebook header")
+  }
+  let big = raw[0] == 0
+  let version = b.uint(raw, 0, 2, big)
+  if version != 1 && version != 2 {
+    return Err("unsupported notebook version")
+  }
+  let encoding = if version == 2 { "utf-8" } else { legacy }
+  let index = b.uint(raw, 422, 4, big)
+  let size = b.uint(raw, 426, 4, big)
+  let styles = b.uint(raw, 430, 4, big)
+  let width = b.uint(raw, 434, 4, big)
+  let start = b.uint(raw, 438, 4, big)
+  if start < 602 || start + b.uint(raw, 442, 4, big) != index || index + size != styles || styles + width > raw.len() || width % 122 != 0 || size % 4 != 0 {
+    return Err("invalid notebook directory")
+  }
+  let mut rulers: Array[Ruler] = []
+  let mut names: Map[Int, String] = Map.new()
+  for i in 0..<width / 122 {
+    let offset = styles + i * 122
+    let id = b.uint(raw, offset, 2, big)
+    let name = b.string(raw, offset + 2, 32, encoding)?
+    rulers = rulers.push(Ruler { id, name, offset })
+    names = names.insert(id, name)
+  }
+  let mut pos = start
+  let mut paragraphs: Array[Paragraph] = []
+  for i in 0..<size / 4 {
+    let entry = b.uint(raw, index + i * 4, 4, big)
+    if pos + 6 > index || entry % 268435456 != pos {
+      return Err("invalid paragraph offset")
+    }
+    let length = b.uint(raw, pos, 2, big)
+    let extra = b.uint(raw, pos + 2, 2, big)
+    let flags = b.uint(raw, pos + 4, 2, big)
+    let ruler = flags % 16384 / 4
+    let attrs = pos + 6 + length + length % 2
+    if extra % 18 != 0 || attrs + extra > index {
+      return Err("invalid paragraph length")
+    }
+    let text = document.decode(b.cut(raw, pos + 6, length), encoding)?
+    let mut runs: Array[Run] = []
+    for j in 0..<extra / 18 {
+      let off = attrs + j * 18
+      let mut fields: Array[Int] = []
+      for k in 1..<9 { fields = fields.push(b.uint(raw, off + k * 2, 2, big)) }
+      runs = runs.push(Run { start: b.uint(raw, off, 2, big), fields })
+    }
+    let style = names.get(ruler).unwrap_or("")
+    paragraphs = paragraphs.push(Paragraph { offset: pos, length, index_flags: entry / 268435456, flags, ruler, style, text, runs })
+    pos = attrs + extra
+  }
+  if pos != index {
+    return Err("unindexed paragraph data")
+  }
+  Ok(Book { raw, version, big, encoding, rulers, paragraphs })
+}
+
+pub fn decode(raw: Array[Int]) -> Result[Book, String] { decode_with(raw, "mac_roman") }
+
+pub fn text(book: Book) -> String {
+  let mut lines: Array[String] = []
+  for p in book.paragraphs { lines = lines.push(p.text) }
+  lines.join("").replace("\r", "\n")
+}
+
+pub fn topics(book: Book) -> Array[Int] {
+  let mut out: Array[Int] = []
+  for i in 0..<book.paragraphs.len() {
+    let p = book.paragraphs[i]
+    if p.style.to_lower().starts_with("subtopic") || ["topic", "subtopic", "operation", "function"].contains(p.style.to_lower()) || p.text.starts_with("•") { out = out.push(i) }
+  }
+  out
+}
+
+// Do not move a compiled help target, object anchor or format run.
+pub fn edit(book: Book, index: Int, replacement: String) -> Result[Book, String] {
+  if index < 0 || index >= book.paragraphs.len() {
+    return Err("unknown paragraph")
+  }
+  let p = book.paragraphs[index]
+  let data = document.encode(replacement, book.encoding)?
+  if data.len() != p.length || p.offset < 602 || p.offset + 6 + p.length > book.raw.len() {
+    return Err("paragraph size changed")
+  }
+  for i in 0..<data.len() {
+    let old = book.raw[p.offset + 6 + i]
+    if (old < 32 || data[i] < 32 || (old >= 128 && old < 192) != (data[i] >= 128 && data[i] < 192) && book.version == 2) && old != data[i] {
+      return Err("control character or UTF-8 boundary changed")
+    }
+  }
+  let end = p.offset + 6 + p.length
+  decode_with(book.raw.take(p.offset + 6).concat(data).concat(b.cut(book.raw, end, book.raw.len() - end)), book.encoding)
+}
+
+pub async fn load(path: String) -> Result[Book, String] effects { Async, FileSystem } {
+  decode(await fs.read_bytes(path)?)
+}
+
+pub async fn save(path: String, book: Book) -> Result[Unit, String] effects { Async, FileSystem } {
+  await fs.write_bytes(path, book.raw)
+}
+
+// Directory and default ruler from an empty authoring template created in
+// Igor Pro 10.05 with NewNotebook/F=1 and Notebook newRuler=Topic.
+// Generate fresh, uncompiled content. Never relocate opaque embedded objects.
+pub struct Section { pub title: String, pub body: String }
+
+fn store32(raw: Array[Int], pos: Int, n: Int) -> Array[Int] {
+  let word = b.word(n, 4, false)
+  let mut out = raw
+  for i in 0..<4 { out = out.set(pos + i, word[i]) }
+  out
+}
+
+pub fn create(sections: Array[Section]) -> Result[Book, String] {
+  let template = bytes.from_base64("AgAAAAAAFAAAAJQBbAIUAAAAlAFsAgMAAAADAAAASABIAAAAAAD0AkAC7v/u/wYDUgJnAygF/AMAApoCSABIAAAAAAAAAAAAAQAAAGQAAAABAAADAwMAAAABAAEBAAABAAAAAAAAAAAAAAAAaAgAGQGQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAGIAAAAIAAAAcgAAAAkAAAACAAAAAAAAAGIAAAAIAAAAcgAAAAkAAAAkAAAATm9ybWFsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAANQBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACwAAAAAAAAD/fwAAAAAAAAAAAAAAAAAAAAAAAAAAAQABAAEANgEAAP//////////PAAAAAcAAAINAQAAyEIBBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABIAEgASABIACQAAAAAACQAAAAAAAEAAQAAAAAAAAAAAAAAAAAAAAAAAAB6AgAADAAAAIYCAAB6AAAAWgIAACAAAAAAAwAAAAAAAAAAAAAAAwAAFAAAABQDAAAAAAAAFAMAAAAAAAAUAwAAAAAAABQDAAAAAAAAFAMAAAAAAAAUAwAAAAAAABQDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFAMAAAAAAAAUAwAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAFRvcGljAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAADUAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsAAAAAAAAA/38AAAAAAAAAAAAAAAAAAAAAAAAAAAEAZABMaWJlcmF0aW9uIFNhbnMAAQADAA==")?
+  let mut header = template.take(602)
+  let mut paragraphs: Array[Int] = []
+  let mut offsets: Array[Int] = []
+  let mut lines: Array[String] = []
+  let mut styles: Array[Int] = []
+  for section in sections {
+    if section.title.contains("\r") || section.title.contains("\n") || section.title.contains("\t") {
+      return Err("invalid topic title")
+    }
+    if !section.title.is_empty() {
+      lines = lines.push("•\t" + section.title + "\r")
+      styles = styles.push(4)
+    }
+    if !section.body.is_empty() {
+      for line in section.body.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+        lines = lines.push(line + "\r")
+        styles = styles.push(0)
+      }
+    }
+  }
+  lines = lines.push("")
+  styles = styles.push(0)
+  for i in 0..<lines.len() {
+    let data = bytes.utf8(lines[i])?
+    if data.len() > 65535 || data.contains(0) || paragraphs.len() + data.len() > 268434000 {
+      return Err("invalid paragraph size or content")
+    }
+    for n in b.word(602 + paragraphs.len(), 4, false) { offsets = offsets.push(n) }
+    for n in b.word(data.len(), 2, false) { paragraphs = paragraphs.push(n) }
+    paragraphs = paragraphs.push(0).push(0).push(styles[i]).push(0)
+    for n in data { paragraphs = paragraphs.push(n) }
+    if data.len() % 2 == 1 { paragraphs = paragraphs.push(0) }
+  }
+  let index = 602 + paragraphs.len()
+  let rulers = index + offsets.len()
+  header = store32(header, 22, lines.len())
+  for i in 146..<194 { header = header.set(i, 0) }
+  header = store32(header, 422, index)
+  header = store32(header, 426, offsets.len())
+  header = store32(header, 430, rulers)
+  header = store32(header, 442, paragraphs.len())
+  for at in [446, 458] { header = store32(header, at, rulers + 122) }
+  for at in [466, 474, 482, 490, 498, 506, 514, 546, 554] { header = store32(header, at, rulers + 142) }
+  decode(header.concat(paragraphs).concat(offsets).concat(b.cut(template, 602, 146)))
+}
