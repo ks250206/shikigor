@@ -16,7 +16,10 @@ import shikigor.document as doc
     let changed = nb.edit(book, 0, "XYZ\r").unwrap()
     assert nb.text(changed) == "XYZ\n"
     assert nb.edit(changed, 0, "ABC\r").unwrap().raw == raw
-    assert nb.edit(book, 0, "a").is_err()
+    assert nb.edit_fixed(book, 0, "a").is_err()
+    let expanded = nb.edit(book, 0, "測定 A\n第二行").unwrap()
+    assert nb.text(expanded) == "測定 A\n第二行\n"
+    assert expanded.paragraphs.len() == 2
     assert nb.decode(raw.take(737)).is_err()
     assert nb.decode(raw.set(612, 255)).is_err()
   }

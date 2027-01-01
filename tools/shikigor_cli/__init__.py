@@ -10,6 +10,7 @@ import numpy as np
 
 from .binary import array, copy_range, exact, header, pack, records, unpack
 from .convert import convert, load, plot
+from .lab import workspace
 from .notebooks import book, replace
 from .render import native, render
 from .scripts import bundle, outline, script
@@ -74,10 +75,12 @@ def extract(src, dst, encoding, index, recover):
 
 def main():
     parser = argparse.ArgumentParser(prog="shikigor")
-    parser.add_argument("--version", action="version", version="0.3.0")
+    parser.add_argument("--version", action="version", version="0.4.0")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for cmd in (
         "native",
+        "run",
+        "gui",
         "render",
         "edit",
         "info",
@@ -104,7 +107,11 @@ def main():
                 required=True,
                 help="Allow Igor to run embedded commands in this trusted document",
             )
+        if cmd in ("run", "gui"):
+            p.add_argument("--entry", default="")
+            p.add_argument("--wave", type=Path, action="append", default=[])
         if cmd == "edit":
+            p.add_argument("--fixed", action="store_true")
             p.add_argument("--paragraph", type=int, required=True)
             p.add_argument("--text", required=True)
         if cmd not in ("native", "info", "tree", "validate"):
@@ -129,10 +136,14 @@ def main():
     try:
         if cmd == "native":
             result = native(src, args.app)
+        elif cmd in ("run", "gui"):
+            result = workspace(src, dst, args.entry, encoding, cmd == "run", args.wave)
         elif cmd == "render":
             result = render(src, dst, encoding, legacy)
         elif cmd == "edit":
-            updated = replace(src.read_bytes(), legacy, args.paragraph, args.text)
+            updated = replace(
+                src.read_bytes(), legacy, args.paragraph, args.text, args.fixed
+            )
             with dst.open("xb") as f:
                 f.write(updated)
             result = {"paragraph": args.paragraph}

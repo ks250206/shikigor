@@ -120,6 +120,13 @@ fn charset(mode: String, id: Int) -> Result[String, String] {
 }
 
 pub fn decode_with(a: Array[Int], mode: String) -> Result[w.Wave, String] {
+  read_wave(a, mode, false)
+}
+
+// Some resized waves retain surplus dimension labels. Keep the strict codec
+// for interchange, and restrict these labels to visible cells in GUI previews.
+pub fn preview(a: Array[Int], mode: String) -> Result[w.Wave, String] { read_wave(a, mode, true) }
+fn read_wave(a: Array[Int], mode: String, preview: Bool) -> Result[w.Wave, String] {
   let encoding = charset(mode, 0)?
   b.check(a)?
   if a.len() < 2 {
@@ -167,11 +174,12 @@ pub fn decode_with(a: Array[Int], mode: String) -> Result[w.Wave, String] {
       let ext = blocks[3 + d]
       let unit = if ext.is_empty() { b.string(a, 216 + d * 4, 4, units)? } else { b.string(ext, 0, ext.len(), units)? }
       let raw = blocks[7 + d]
-      if raw.len() % 32 != 0 || raw.len() / 32 > n + 1 {
+      if raw.len() % 32 != 0 || !preview && raw.len() / 32 > n + 1 {
         return Err("invalid dimension labels")
       }
       let mut labels: Array[String] = []
-      for i in 0..<raw.len() / 32 { labels = labels.push(b.string(raw, i * 32, 32, charset(mode, a[294])?)?) }
+      let limit = if raw.len() / 32 > n + 1 { n + 1 } else { raw.len() / 32 }
+      for i in 0..<limit { labels = labels.push(b.string(raw, i * 32, 32, charset(mode, a[294])?)?) }
       axes = axes.push(w.Axis { step: b.number(a, 148 + d * 8, 4, 8, big)?, origin: b.number(a, 180 + d * 8, 4, 8, big)?, unit, labels })
     }
   }

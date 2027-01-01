@@ -138,3 +138,62 @@ panel = outline(
 )["windows"][0]
 preview = layout(panel, {}, [])
 assert "&lt;ok&gt;" in preview and "<line " in preview and "<ok>" not in preview
+
+with tempfile.TemporaryDirectory() as tmp:
+    d = Path(tmp)
+    output = d / "run"
+    task = cli("run", samples / "bench.ipf", output, "--entry", "Demo")
+    assert task["windows"] == ["Response", "Readings", "Controls"]
+    assert task["output"] == ["Gain\t2"]
+    wave = output / "wave-1.ibw"
+    x = np.arange(201) * 0.005
+    np.testing.assert_allclose(
+        array(wave, header(wave)),
+        2 * np.sin(2 * np.pi * 3 * x) * np.exp(-2 * x),
+        atol=1e-12,
+    )
+    cli("run", samples / "bench.ipf", output, code=2)
+    cli("gui", samples / "session.pxp", d / "session.html")
+    assert "const embedded={" in (d / "session.html").read_text(encoding="utf8")
+    cli(
+        "edit",
+        samples / "compiled.ihf",
+        d / "new.ihf",
+        "--paragraph",
+        "1",
+        "--text",
+        "日本語の長い文章\n2 行目",
+    )
+    result = cli("info", d / "new.ihf")
+    assert result["topics"] == [0, 4] and result["paragraphs"][2]["text"] == "2 行目\r"
+    assert (d / "new.ihf").read_bytes()[530:538] == bytes(8)
+    cli(
+        "edit",
+        samples / "log.ifn",
+        d / "no.ifn",
+        "--paragraph",
+        "1",
+        "--text",
+        "x",
+        "--fixed",
+        code=2,
+    )
+    cli("edit", samples / "log.ifn", d / "yes.ifn", "--paragraph", "1", "--text", "x")
+    assert cli("info", d / "yes.ifn")["paragraphs"][1]["text"] == "x\r"
+    bad = d / "bad.ipf"
+    bad.write_text('Macro Demo()\nExecute "Print 1"\nEndMacro')
+    cli("run", bad, d / "failed", code=2)
+    assert not (d / "failed").exists()
+print("Standalone runtime and variable-length edits OK")
+
+with tempfile.TemporaryDirectory() as tmp:
+    result = cli(
+        "run",
+        samples / "check.ipf",
+        Path(tmp) / "run",
+        "--wave",
+        samples / "current.ibw",
+        "--entry",
+        "ShikigorCheck(current)",
+    )
+    assert result["output"] == ["shikigor sample OK"]

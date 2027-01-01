@@ -1,0 +1,16 @@
+import std.fs
+import shikigor.runtime as rt
+import shikigor.ibw as ibw
+import shikigor.packed as pack
+
+async fn main() -> Result[Unit, String] effects { Async, FileSystem, Console } {
+  let x = await ibw.load("current.ibw")?
+  let source = await fs.read_text("check.ipf")?
+  let s = rt.run(source, "ShikigorCheck(current)", [x])?
+  println(s.output)
+  let a = rt.restore(await pack.load("session.pxp")?, "auto")?
+  println((a.events.len(), a.diagnostics))
+  let demo = rt.run(await fs.read_text("bench.ipf")?, "Demo", [])?
+  println((demo.steps, demo.output, demo.events.len()))
+  Ok(())
+}

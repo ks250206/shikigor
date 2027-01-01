@@ -5,7 +5,8 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from playwright.sync_api import sync_playwright, expect
+
+from playwright.sync_api import expect, sync_playwright
 
 root = Path(__file__).resolve().parents[1]
 server = ThreadingHTTPServer(
@@ -59,6 +60,48 @@ with sync_playwright() as pw:
     assert edited.value.path().read_bytes() == (
         root / "docs/samples/log.ifn"
     ).read_bytes().replace(b"Reading: 12", b"Reading: 25")
+    expect(page.locator("#feedback")).to_contain_text("編集中のコピー")
+    page.get_by_text("Reading: 25", exact=True).click()
+    page.locator("#replace").fill("測定記録\n300 mV")
+    page.locator("#update").click()
+    expect(page.locator("#reading button")).to_have_count(4)
+    expect(page.locator("#reading")).to_contain_text("300 mV")
+    page.locator("#undo").click()
+    expect(page.locator("#reading")).to_contain_text("Reading: 25")
+    page.goto(url + "/assets/lab.html")
+    expect(page.locator("#status")).to_contain_text("3 Windows", timeout=15000)
+    canvas = page.locator("canvas").first
+    expect(canvas).to_be_visible()
+    initial = canvas.evaluate("el=>el.toDataURL()")
+    cell = page.locator("table tr").nth(2).locator("td").nth(1)
+    y = float(cell.inner_text())
+    page.get_by_role("button", name="Gain +1").click()
+    expect(page.locator("#output")).to_contain_text("Gain 3")
+    assert abs(float(cell.inner_text()) / y - 1.5) < 0.0001
+    assert initial != canvas.evaluate("el=>el.toDataURL()")
+    page.get_by_role("button", name="Reset", exact=True).click()
+    expect(page.locator("#output")).to_contain_text("Gain 3 Gain 2")
+    page.locator("#example").select_option("session.pxp")
+    expect(page.locator(".sheet canvas")).to_be_visible()
+    expect(page.locator(".sheet table")).to_contain_text("-3")
+    page.locator("#command").fill("Print signal[2][1]")
+    page.locator("#command").press("Enter")
+    expect(page.locator("#output")).to_contain_text("-3")
+    with page.expect_download() as restored:
+        page.locator("#files a").first.click()
+    assert restored.value.path().read_bytes()[:2] == bytes([5, 0])
+    page.locator("#input").set_input_files(root / "docs/samples/check.ipf")
+    expect(page.locator("#name")).to_have_text("check.ipf")
+    expect(page.locator("#files a")).to_have_count(0)
+    expect(page.locator("#desk article")).to_have_count(0)
+    page.locator("#entry").fill("ShikigorCheck(current)")
+    page.locator("#waveInput").set_input_files(root / "docs/samples/current.ibw")
+    expect(page.locator("#output")).to_contain_text("shikigor sample OK")
+    page.goto(url + "/samples/workspace.html")
+    expect(page.locator("#status")).to_contain_text("3 Windows", timeout=15000)
+    page.context.set_offline(True)
+    page.get_by_role("button", name="Gain +1").click()
+    expect(page.locator("#output")).to_contain_text("Gain 3")
     assert not errors, errors
     browser.close()
 server.shutdown()

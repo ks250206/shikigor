@@ -15,6 +15,7 @@
 | packed | decode(raw)、decode_order(raw, big)、encode(archive) | Archive またはバイト列 |
 | packed | waves(archive)、folder(name, big)、wave_record(wave, big) | Entry 配列または Record |
 | variables | decode(raw, big)、encode(table, big) | Table、バイト列 |
+| runtime | init、execute、run、restore、exchange、budget | [Session と実行結果](runtime.md) |
 | notebook | decode、create、edit、load、save、text、topics | Book、本文、見出しの段落番号など |
 | procedure | parse、scripts、windows、replace_script | Source、Window 配列、編集後の Archive など |
 | document | decode(raw, encoding)、encode(text, encoding) | 文字列、バイト列 |
@@ -54,6 +55,12 @@ node tests/web.mjs
 - ブラウザ用の JavaScript は同じ Shiki コードからビルドし、掲載した IBW と ITX の相互変換結果を照合します。
 
 本ガイドは shikigor プロジェクトの公式ガイドです。Igor Pro は WaveMetrics の製品です。
+
+## 0.4 の追加テスト
+
+- tests/runtime.shiki で分岐、反復、数式、Wave 操作、ITX 命令の実行順、実行上限を検査します。
+- tests/targets.py で検査用 IPF とデモを Interpreter、Native、WASM から実行します。tests/web.mjs は JS 版の全 201 点を数式と比較します。
+- tests/pages.py ではコールバック前後の表とグラフ、再作成したレイアウト、追加コマンド、単一 HTML のオフライン操作、ノートブックの連続編集を Chromium で確認します。
 
 ## 0.2 の追加テスト
 

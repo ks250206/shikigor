@@ -4,9 +4,9 @@
   "packages": [
     {
       "name": "shikigor_jiku",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "source": "root",
-      "sha256": "dbd68670e2abf0737aac8d35f48742a22846a38e07150077bba664ef941221a9",
+      "sha256": "4816cc1f6a29724529498cbac99e90dc5d85501840ab6fd7af4cd59b114eb854",
       "license": null,
       "effects": [],
       "dependencies": {
@@ -27,9 +27,9 @@
     },
     {
       "name": "shikigor",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "source": "path",
-      "sha256": "c3bbb472ea27c3c0fc9cce815098d87d610e870c3b7f538ebbfa4f06f004a2c1",
+      "sha256": "df3dc6522f7c8cc957e660d7cfc145506f65db221b0d1c7970fdb9d77b57c8d2",
       "license": null,
       "effects": [
         "Async",

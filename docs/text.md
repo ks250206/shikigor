@@ -65,4 +65,4 @@ async fn main() -> Result[Unit, String] effects { Async, FileSystem } {
 
 `itx.inspect(source)` は元の source、解析済み waves、未適用の命令がある行の commands と、命令ごとの statements を返します。各命令には 1 始まりの line、source、applied、error があります。引用符内の // やセミコロンは本文に残します。未対応の命令が後続の値を変更する場合、解析した値は Igor での最終結果と異なります。
 
-`itx.decode` は未適用の命令をエラーにします。どちらも WAVES 宣言やデータ部分の破損はエラーです。waves からの再出力では未知の命令が消えるため、原文を保つ場合は source を保存してください。ユーザー手続きや表示命令の実行には [Igor 本体との連携](restore.md) を利用できます。
+`itx.decode` は未適用の命令をエラーにします。どちらも WAVES 宣言やデータ部分の破損はエラーです。waves からの再出力では未知の命令が消えるため、原文を保つ場合は source を保存してください。対応する X 行と表示命令は [runtime.exchange](runtime.md) で記述順に実行できます。外部の手続きや XOP を使う場合は [Igor 本体との連携](restore.md) を利用できます。

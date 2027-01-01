@@ -2,9 +2,9 @@
 
 **shikigor** は、Igor Pro のデータ配列である Wave を、Shiki の配列と軸情報に変換します。1 本の時系列から、実験ファイルにまとめた複数の測定まで扱えます。
 
-[実験例を開く](viewer.md){ .md-button .md-button--primary } [IBW ⇄ ITX](convert.md){ .md-button }
+[マクロと GUI を試す](assets/lab.html){ .md-button .md-button--primary } [Wave ビューア](viewer.md){ .md-button } [IBW ⇄ ITX](convert.md){ .md-button }
 
-[IFN・IHF を編集](notebook.md) · [ウィンドウ復元と検証結果](restore.md) · [English guide](en.md) · [解析チュートリアル](analysis.md) · [大規模ファイルと CLI](large.md)
+[v0.4 の実行手順](runtime.md) · [IFN・IHF を編集](notebook.md) · [ウィンドウ復元と検証結果](restore.md) · [English guide](en.md) · [解析チュートリアル](analysis.md) · [大規模ファイルと CLI](large.md)
 
 ## 3 形式で同じデータを見る
 

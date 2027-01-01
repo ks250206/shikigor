@@ -2,7 +2,11 @@
 
 [Igor Pro 10.05 で作成した実験](samples/session.pxp) には同じ電流データを使うグラフと表、両方を配置したレイアウトが入っています。[HTML の復元例を見る](https://ks250206.github.io/shikigor/samples/session.html)
 
-## 外部の命令を実行せずに開く
+## Igor を使わずに操作する
+
+[実験ワークスペース](assets/lab.html) で「電流測定の実験」を選ぶと、Graph0、Table0、Layout0 の 3 ウィンドウを操作できます。表示後、コマンド欄で `signal[2][1]=-6` を実行し、表とグラフの変化を確認してください。元の PXP は変更しません。[操作方法と対応範囲](runtime.md)
+
+## 静的な HTML を作る
 
 ~~~sh
 python -m pip install '.[science]'
@@ -14,7 +18,7 @@ shikigor pack parts rebuilt.pxp
 
 HTML では Display、AppendToGraph、AppendImage、Edit、AppendToTable、Label、SetAxis、Legend、AppendLayoutObject の一部を解釈します。対応する数値 Wave を実験内から探し、行列の列指定、横軸 Wave、軸の原点と刻み、レイアウトの配置矩形を使います。旧式の Layout と Append、パネルのボタンやチェックボックス、図形や文字の一部も静的に表示します。外部ファイルの探索やマクロの実行は行いません。
 
-CLI はウィンドウ単位で描画の成否と注意点を返します。一部だけ描画できた場合も rendered が true になります。HTML の末尾で元の再作成手順とプロシージャを確認できます。表示上限は線が 2 万点、画像が各辺 1,024 点、表が Wave ごとに 500 行 32 列です。特殊な書式、複数座標系、動的なパネル、拡張命令、制御フローや外部参照には Igor が必要です。
+CLI はウィンドウ単位で描画の成否と注意点を返します。一部だけ描画できた場合も rendered が true になります。HTML の末尾で元の再作成手順とプロシージャを確認できます。表示上限は線が 2 万点、画像が各辺 1,024 点、表が Wave ごとに 500 行 32 列です。特殊な書式、複数座標系、拡張命令や外部参照などは再現できません。パネルの操作と制御フローには [独立実行環境](runtime.md) を使います。
 
 Shiki では `procedure.scripts(archive, "utf-8")` の各 Source を `procedure.windows(source)` に渡すと、種類、名前、行番号付きの命令列を取得できます。`procedure.replace_script(archive,index,text,"utf-8")` は有効な再作成手順またはプロシージャのレコードを置換します。ほかのレコードの参照関係は変えません。
 

@@ -30,6 +30,10 @@ async fn read(r: FileReader) -> Result[Array[F64], String] effects { Async, File
 
 単独の IBW では offset を 0 とします。points は 1 次元の値を返し、元の軸・単位は持ちません。テキストとデータのない依存 Wave は対象外です。大きい範囲は分割して読みます。信頼できる索引とファイルを組み合わせてください。WASI では位置指定に対応していません。
 
+## マクロと操作可能な HTML
+
+[run と gui の使い方](runtime.md) を参照してください。リリースの wheel にはコンパイル済み Shiki モジュールが入っています。ソースから使う場合は `shiki build examples/web --target js --frontend stage0 -o docs/assets/shiki.mjs` で生成できます。
+
 ## 拡張 CLI を導入する
 
 Python 3.10 以降で、リポジトリのルートから実行します。基本機能は NumPy、science オプションは h5py、netCDF4、Matplotlib を使います。ITX の変換には Shiki 0.14.3 も PATH に必要です。

@@ -83,6 +83,12 @@ pub fn waves(archive: Archive) -> Result[Array[Entry], String] {
 }
 
 pub fn waves_with(archive: Archive, encoding: String) -> Result[Array[Entry], String] {
+  extract(archive, encoding, false)
+}
+pub fn preview(archive: Archive, encoding: String) -> Result[Array[Entry], String] {
+  extract(archive, encoding, true)
+}
+fn extract(archive: Archive, encoding: String, tolerant: Bool) -> Result[Array[Entry], String] {
   let folder_encoding = if encoding == "auto" { "utf-8" } else { encoding }
   let mut folders: Array[String] = []
   let mut entries: Array[Entry] = []
@@ -104,7 +110,7 @@ pub fn waves_with(archive: Archive, encoding: String) -> Result[Array[Entry], St
         folders = folders.take(folders.len() - 1)
       }
       if r.kind == 3 {
-        entries = entries.push(Entry { folders, index: i, value: ibw.decode_with(a, encoding)? })
+        entries = entries.push(Entry { folders, index: i, value: if tolerant { ibw.preview(a, encoding)? } else { ibw.decode_with(a, encoding)? } })
       }
     }
   }

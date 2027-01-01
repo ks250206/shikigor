@@ -1,3 +1,6 @@
+import shikigor.runtime as rt
+import shikigor.packed as pack
+import shikigor.wave as wave
 import shikigor.notebook as nb
 import shikigor.ibw as ibw
 import shikigor.itx as itx
@@ -62,4 +65,91 @@ fn read_book(input: String, legacy: String, index: Int, value: String) -> Result
 
 pub fn notebook(input: String, legacy: String, index: Int, value: String) -> String {
   match read_book(input, legacy, index, value) { Ok(s) => s, Err(e) => "!" + e }
+}
+
+// One tab-delimited record per wave or event. All file-supplied strings are
+// base64 encoded, including console output and the complete GUI commands.
+fn start(data: String, format: String, entry: String, inputs: String) -> Result[rt.Session, String] {
+  if format == "pxp" || format == "pxt" {
+    let archive = pack.decode(bytes.from_base64(data)?)?
+    let s = match rt.restore(archive, "auto") {
+      Ok(ok) => ok,
+      Err(e) => {
+        if !e.contains("UTF-8") {
+          return Err(e)
+        }
+        rt.legacy_preview(archive)?
+      },
+    }
+    if entry != "" {
+      return rt.execute(s, entry)
+    }
+    return Ok(s)
+  }
+  if format == "itx" {
+    return rt.execute(rt.exchange(data)?, entry)
+  }
+  if format == "ibw" {
+    let x = ibw.decode(bytes.from_base64(data)?)?
+    let s = rt.init("", [x])
+    if entry != "" {
+      return rt.execute(s, entry)
+    }
+    return rt.display(s, x)
+  }
+  if format != "ipf" {
+    return Err("unknown file type")
+  }
+  let mut xs: Array[wave.Wave] = []
+  for item in inputs.split(",") {
+    if item != "" { xs = itx.put(xs, ibw.decode(bytes.from_base64(item)?)?, false)? }
+  }
+  rt.run(data, entry, xs)
+}
+
+fn snapshot(input: String, format: String, entry: String, actions: String, inputs: String, selection: Int) -> Result[String, String] {
+  let s = rt.execute(start(input, format, entry, inputs)?, actions)?
+  let mut rows = ["S\t" + s.steps.to_string() + "\t" + label(if s.answer.string { s.answer.s } else { s.answer.n.to_string() })?]
+  for key in s.keys {
+    let v = s.globals.get(key).unwrap()
+    rows = rows.push("V\t" + label(key)? + "\t" + label(if v.string { v.s } else { v.n.to_string() })?)
+  }
+  for text in s.output { rows = rows.push("P\t" + label(text)?) }
+  for text in s.events { rows = rows.push("E\t" + label(text)?) }
+  for text in s.diagnostics { rows = rows.push("D\t" + label(text)?) }
+  let mut points = 0
+  for index in 0..<s.waves.len() {
+    let x = s.waves[index]
+    points += wave.count(x.shape)?
+    if points > 2097152 {
+      return Err("workspace display exceeds 2097152 points")
+    }
+    let mut shape: Array[String] = []
+    for n in x.shape { shape = shape.push(n.to_string()) }
+    let mut values: Array[String] = []
+    for v in x.real { values = values.push(v.to_string()) }
+    for v in x.signed { values = values.push(v.to_string()) }
+    for v in x.unsigned { values = values.push(v.to_string()) }
+    for v in x.text { values = values.push(label(v)?) }
+    let a = wave.axis(x, 0)
+    let mut file = ""
+    if selection == -1 || index == selection {
+      match ibw.encode(wave.Wave { name: x.name.split(":")[x.name.split(":").len() - 1], ..x }) {
+        Ok(raw) => { file = bytes.base64(raw)? },
+        Err(e) => { rows = rows.push("D\t" + label(x.name + " " + e)?) },
+      }
+    }
+    if !x.imag.is_empty() { rows = rows.push("D\t" + label(x.name + " shows real component")?) }
+    rows = rows.push(["W", label(x.name)?, shape.join(","), x.kind.to_string(), a.origin.to_string(), a.step.to_string(), label(a.unit)?, label(x.unit)?, values.join(","), file].join("\t"))
+  }
+  Ok(rows.join("\n"))
+}
+
+pub fn simulate(input: String, format: String, entry: String, actions: String, emitFiles: Bool) -> String {
+  match snapshot(input, format, entry, actions, "", if emitFiles { -1 } else { -2 }) { Ok(s) => s, Err(e) => "!" + e }
+}
+
+// -2 returns the lightweight view, -1 exports all, >=0 encodes one selected wave.
+pub fn simulate_with(input: String, format: String, entry: String, actions: String, inputs: String, selection: Int) -> String {
+  match snapshot(input, format, entry, actions, inputs, selection) { Ok(s) => s, Err(e) => "!" + e }
 }

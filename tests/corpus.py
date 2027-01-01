@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from shikigor_cli.binary import header, pack, unpack
-from shikigor_cli.notebooks import book
+from shikigor_cli.notebooks import book, replace
 
 counts = Counter()
 for path in Path(sys.argv[1]).rglob("*"):
@@ -31,7 +31,31 @@ for path in Path(sys.argv[1]).rglob("*"):
             pack(root / "parts", root / "copy.pxp", "latin1")
             assert filecmp.cmp(path, root / "copy.pxp", shallow=False), path
     else:
-        doc = book(path.read_bytes())
+        raw = path.read_bytes()
+        doc = book(raw)
+        if "--edit" in sys.argv[2:]:
+            paragraphs = doc["paragraphs"]
+            i = max(
+                (
+                    j
+                    for j, p in enumerate(paragraphs)
+                    if p["text"].endswith("\r")
+                    and not p["index_flags"]
+                    and len(p["text"]) < 2048
+                ),
+                key=lambda j: len(paragraphs[j]["runs"]),
+            )
+            changed = "Test 123 " + paragraphs[i]["text"]
+            output = replace(raw, "mac_roman", i, changed)
+            edited = book(output)["paragraphs"]
+            assert len(edited) == len(paragraphs)
+            for j, p in enumerate(edited):
+                assert p["text"] == (changed if j == i else paragraphs[j]["text"])
+                if j != i:
+                    assert p["runs"] == paragraphs[j]["runs"]
+            counts["edited"] += 1
+            if paragraphs[i]["runs"]:
+                counts["with runs"] += 1
         counts["paragraphs"] += len(doc["paragraphs"])
         counts["runs"] += sum(len(p["runs"]) for p in doc["paragraphs"])
     counts[ext] += 1

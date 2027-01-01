@@ -1,3 +1,10 @@
+# shikigor 0.4.0
+
+- [Shiki の実行環境](docs/runtime.md) を追加。Igor 本体を使わず IPF の手続き、ITX の X 行、実験の Window 定義を対応する命令の範囲で実行できます。
+- [実験ワークスペース](https://ks250206.github.io/shikigor/assets/lab.html) でパネルから Wave を再計算し、グラフ・表・レイアウトに反映できます。復元できない命令は診断を確認してください。
+- CLI の run で結果を JSON と IBW に出力し、gui でデータを埋め込んだ単一 HTML を作成できます。
+- [IFN・IHF](docs/notebook.md) の edit は文字数の変更と段落分割に対応します。固定長の検査が必要な場合は edit_fixed または --fixed に移行してください。変更した IHF は検索用の再コンパイルが必要です。
+
 # shikigor 0.3.0
 
 - IFN・IHF の段落索引、ルーラー、文字書式情報を解析し、原本保持、固定長編集、UTF-8 文書の新規作成に対応。ブラウザと CLI で検索・編集できます。

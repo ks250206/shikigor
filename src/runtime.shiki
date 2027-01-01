@@ -1,0 +1,984 @@
+module runtime
+
+import procedure as proc
+import itx
+import wave as w
+import packed as pack
+import variables as vars
+
+// This module has no host effects. Igor identifiers never resolve to host APIs.
+pub struct Value { pub n: F64 = 0.0, pub s: String = "", pub string: Bool = false }
+pub struct Session {
+  pub waves: Array[w.Wave], pub output: Array[String] = [], pub events: Array[String] = [],
+  pub globals: Map[String, Value], pub functions: Array[proc.Item], pub folder: String = "",
+  pub steps: Int = 0, pub limit: Int = 100000, pub diagnostics: Array[String] = [],
+  pub answer: Value, locals: Map[String, Value], refs: Map[String, String],
+  flow: String = "", depth: Int = 0, point: Int = 0, coord: Array[Int] = [], axis: F64 = 0.0,
+  pure: Bool = false, pub keys: Array[String] = [],
+}
+
+fn num(n: F64) -> Value { Value { n, .. } }
+fn str(s: String) -> Value { Value { s, string: true, .. } }
+fn boolean(b: Bool) -> Value { num(if b { 1.0 } else { 0.0 }) }
+fn show(v: Value) -> String { if v.string { v.s } else { v.n.to_string() } }
+fn number(v: Value) -> Result[F64, String] {
+  if v.string {
+    return Err("expected a number")
+  }
+  Ok(v.n)
+}
+fn integer(v: Value) -> Result[Int, String] {
+  let x = number(v)?
+  let i = x.to_int().ok_or("integer required")?
+  if i.to_f64() != x {
+    return Err("integer required")
+  }
+  Ok(i)
+}
+fn inner(s: String) -> String {
+  if s.len() < 2 {
+    return ""
+  }
+  s.substring(1, s.len() - 1).unwrap_or("")
+}
+fn clean(s: String) -> String { if s.starts_with("'") { inner(s) } else { s } }
+
+// Tokens inside matched brackets stay together. Separators in quoted strings
+// and semicolons in for headers must not split the surrounding statement.
+fn lex(s: String, mode: String) -> Result[Array[String], String] {
+  let mut out: Array[String] = []
+  let mut buf = ""
+  let mut depth = 0
+  let mut quote = ""
+  let mut escape = false
+  for ch in s.chars() {
+    let c = ch.to_string()
+    if quote != "" {
+      buf += c
+      if escape { escape = false }
+      else if c == "\\" { escape = true }
+      else if c == quote { quote = "" }
+    } else if c == "\"" || c == "'" { quote = c
+      buf += c
+    }
+    else if c == "(" || c == "[" || c == "{" {
+      if mode == "" && depth == 0 && buf != "" { out = out.push(buf)
+        buf = ""
+      }
+      depth += 1
+      buf += c
+    } else if c == ")" || c == "]" || c == "}" {
+      depth -= 1
+      if depth < 0 {
+        return Err("unmatched bracket")
+      }
+      buf += c
+      if mode == "" && depth == 0 { out = out.push(buf)
+        buf = ""
+      }
+    } else if depth > 0 { buf += c }
+    else if mode != "" {
+      if c == mode { out = out.push(buf.trim())
+        buf = ""
+      } else { buf += c }
+    } else if (c == "-" || c == "+") && (buf.ends_with("e") || buf.ends_with("E")) && (buf + "0").to_f64().is_some() { buf += c }
+    else if "+-*/^%<>=!&|, \t".contains(c) {
+      if buf != "" { out = out.push(buf)
+        buf = ""
+      }
+      if c != " " && c != "\t" {
+        let last = if out.is_empty() { "" } else { out[out.len() - 1] }
+        let pair = last + c
+        if ["<=", ">=", "!=", "==", "&&", "||", "+=", "-=", "*=", "/=", "++", "--"].contains(pair) {
+          out = out.set(out.len() - 1, pair)
+        } else { out = out.push(c) }
+      }
+    } else { buf += c }
+  }
+  if quote != "" || depth != 0 {
+    return Err("unterminated group")
+  }
+  if buf.trim() != "" || mode != "" && !out.is_empty() { out = out.push(buf.trim()) }
+  Ok(out)
+}
+fn rank(s: String) -> Int {
+  match s {
+    "||" => 1, "&&" => 2, "==" => 3, "!=" => 3, "<" => 4, "<=" => 4, ">" => 4, ">=" => 4,
+    "+" => 5, "-" => 5, "*" => 6, "/" => 6, "%" => 6, "^" => 8, _ => 0,
+  }
+}
+fn binary(a: Value, op: String, b: Value) -> Result[Value, String] {
+  if a.string || b.string {
+    if op == "+" {
+      if a.s.len() + b.s.len() > 65535 {
+        return Err("string limit")
+      }
+      return Ok(str(show(a) + show(b)))
+    }
+    if op == "==" || op == "!=" {
+      return Ok(boolean((show(a) == show(b)) == (op == "==")))
+    }
+    return Err("invalid string operation")
+  }
+  let x = a.n
+  let y = b.n
+  match op {
+    "+" => Ok(num(x + y)), "-" => Ok(num(x - y)), "*" => Ok(num(x * y)), "/" => Ok(num(x / y)), "^" => Ok(num(x.pow(y))),
+    "%" => {
+      let j = integer(b)?
+      if j <= 0 {
+        return Err("positive modulus required")
+      }
+      Ok(num((integer(a)? % j).to_f64()))
+    },
+    "==" => Ok(boolean(x == y)), "!=" => Ok(boolean(x != y)), "<" => Ok(boolean(x < y)), ">" => Ok(boolean(x > y)),
+    ">=" => Ok(boolean(x >= y)), "<=" => Ok(boolean(x <= y)), "&&" => Ok(boolean(x != 0.0 && y != 0.0)),
+    "||" => Ok(boolean(x != 0.0 || y != 0.0)), _ => Err("unknown operator " + op),
+  }
+}
+fn path(s: Session, name: String) -> String {
+  let id = clean(name)
+  s.refs.get(id.to_lower()).unwrap_or(itx.resolve(s.folder, id))
+}
+fn idx(s: Session, id: String) -> Int { itx.find(s.waves, path(s, id)) }
+fn lookup(s: Session, id: String) -> Result[w.Wave, String] {
+  let i = idx(s, id)
+  if i < 0 {
+    return Err("unknown wave " + id)
+  }
+  Ok(s.waves[i])
+}
+fn point(x: w.Wave, i: Int) -> Result[Value, String] {
+  if i < 0 || i >= w.count(x.shape)? {
+    return Err("wave index outside " + x.name)
+  }
+  if x.kind == 0 {
+    return Ok(str(x.text[i]))
+  }
+  if x.imag.len() > 0 || x.real.len() <= i {
+    return Err("expected real wave " + x.name)
+  }
+  Ok(num(x.real[i]))
+}
+fn function(s: Session, name: String) -> Int {
+  for i in 0..<s.functions.len() { if s.functions[i].name.to_lower() == name.to_lower() {
+    return i
+  }
+  }
+  -1
+}
+fn value(s: Session, expr: String) -> Result[Value, String] { calc(s, lex(expr, "")?, 0) }
+fn calc(s: Session, t: Array[String], depth: Int) -> Result[Value, String] {
+  if t.is_empty() || depth > 48 || t.len() > 256 {
+    return Err("empty or oversized expression")
+  }
+  let mut split = 0
+  let mut best = 10
+  for i in 1..<t.len() {
+    let k = rank(t[i])
+    if k > 0 && (k < best || k == best && k != 8) && rank(t[i - 1]) == 0 && t[i - 1] != "!" {
+      split = i
+      best = k
+    }
+  }
+  if split > 0 && !(best == 8 && ["-", "+", "!"].contains(t[0])) {
+    let a = calc(s, t.take(split), depth + 1)?
+    let op = t[split]
+    if op == "&&" && a.n == 0.0 {
+      return Ok(num(0.0))
+    }
+    if op == "||" && a.n != 0.0 {
+      return Ok(num(1.0))
+    }
+    return binary(a, op, calc(s, t.slice(split + 1, t.len()).unwrap(), depth + 1)?)
+  }
+  let first = t[0]
+  let id = first.to_lower()
+  if ["-", "+", "!"].contains(first) {
+    let a = number(calc(s, t.slice(1, t.len()).unwrap(), depth + 1)?)?
+    return Ok(if first == "!" { boolean(a == 0.0) } else { num(if first == "-" { -a } else { a }) })
+  }
+  if t.len() == 1 {
+    if first.starts_with("(") {
+      return calc(s, lex(inner(first), "")?, depth + 1)
+    }
+    if first.starts_with("\"") {
+      return Ok(str(itx.tokens(first, false)?[0]))
+    }
+    if first.to_f64().is_some() {
+      return Ok(num(first.to_f64().unwrap()))
+    }
+    if id == "pi" {
+      return Ok(num(3.141592653589793))
+    }
+    if id == "nan" {
+      return Ok(num(F64.NAN))
+    }
+    if s.locals.get(id).is_some() {
+      return Ok(s.locals.get(id).unwrap())
+    }
+    if s.globals.get(id).is_some() {
+      return Ok(s.globals.get(id).unwrap())
+    }
+    if !s.coord.is_empty() {
+      if id == "x" {
+        return Ok(num(s.axis))
+      }
+      for i in 0..<4 { if id == ["p", "q", "r", "s"][i] {
+        return Ok(num(s.coord[i].to_f64()))
+      }
+      }
+    }
+    return point(lookup(s, first)?, s.point)
+  }
+  if t[1].starts_with("[") {
+    let x = lookup(s, first)?
+    let mut coords: Array[Int] = []
+    for i in 1..<t.len() {
+      if !t[i].starts_with("[") {
+        return Err("invalid subscript")
+      }
+      coords = coords.push(integer(calc(s, lex(inner(t[i]), "")?, depth + 1)?)?)
+    }
+    return point(x, w.index(x.shape, coords)?)
+  }
+  if t.len() != 2 || !t[1].starts_with("(") {
+    return Err("invalid expression " + t.join(" "))
+  }
+  let args = lex(inner(t[1]), ",")?
+  if id == "igorversion" && args.is_empty() {
+    return Ok(num(10.0))
+  }
+  if function(s, id) >= 0 {
+    if s.pure {
+      return Err("nested function expressions require separate statements")
+    }
+    let r = call(Session { pure: true, limit: s.steps + 10000, ..s }, id, args)?
+    return Ok(r.answer)
+  }
+  if ["dimsize", "dimdelta", "dimoffset", "waveunits", "getdimlabel", "numpnts", "note", "sum", "mean", "wavemin", "wavemax", "waveexists", "pnt2x", "x2pnt"].contains(id) && !args.is_empty() {
+    if id == "waveexists" {
+      return Ok(boolean(idx(s, args[0]) >= 0))
+    }
+    let x = lookup(s, args[0])?
+    if id == "numpnts" {
+      return Ok(num(w.count(x.shape)?.to_f64()))
+    }
+    if id == "note" {
+      return Ok(str(x.note))
+    }
+    if ["sum", "mean", "wavemin", "wavemax"].contains(id) {
+      if x.real.is_empty() || args.len() != 1 {
+        return Err("expected nonempty real wave")
+      }
+      let mut v = 0.0
+      if id.starts_with("wave") { v = x.real[0] }
+      for y in x.real {
+        if id == "sum" || id == "mean" { v += y }
+        else if id == "wavemin" && y < v || id == "wavemax" && y > v { v = y }
+      }
+      if id == "mean" { v = v / x.real.len().to_f64() }
+      return Ok(num(v))
+    }
+    if args.len() < 2 {
+      return Err("missing dimension")
+    }
+    let d = calc(s, lex(args[1], "")?, depth + 1)?
+    if id == "pnt2x" || id == "x2pnt" {
+      let a = w.axis(x, 0)
+      return Ok(num(if id == "pnt2x" { a.origin + d.n * a.step } else { (d.n - a.origin) / a.step }))
+    }
+    let k = integer(d)?
+    if k == -1 && id == "waveunits" {
+      return Ok(str(x.unit))
+    }
+    if k < 0 || k >= 4 {
+      return Err("invalid dimension")
+    }
+    if id == "dimsize" {
+      return Ok(num(if k < x.shape.len() { x.shape[k].to_f64() } else { 0.0 }))
+    }
+    let a = w.axis(x, k)
+    if id == "dimdelta" {
+      return Ok(num(a.step))
+    }
+    if id == "dimoffset" {
+      return Ok(num(a.origin))
+    }
+    if id == "waveunits" {
+      return Ok(str(a.unit))
+    }
+    if args.len() != 3 {
+      return Err("missing label index")
+    }
+    let j = integer(calc(s, lex(args[2], "")?, depth + 1)?)? + 1
+    return Ok(str(if j >= 0 && j < a.labels.len() { a.labels[j] } else { "" }))
+  }
+  let mut vs: Array[Value] = []
+  for arg in args { vs = vs.push(calc(s, lex(arg, "")?, depth + 1)?) }
+  if vs.len() == 2 {
+    let a = vs[0]
+    let b = vs[1]
+    if id == "cmpstr" {
+      return Ok(num(if a.s == b.s { 0.0 } else { if a.s < b.s { -1.0 } else { 1.0 } }))
+    }
+    if id == "max" {
+      return Ok(if a.n > b.n { a } else { b })
+    }
+    if id == "min" {
+      return Ok(if a.n < b.n { a } else { b })
+    }
+    if id == "mod" {
+      return binary(a, "%", b)
+    }
+  }
+  if vs.len() == 1 {
+    let x = vs[0].n
+    match id {
+      "sin" => return Ok(num(x.sin())), "cos" => return Ok(num(x.cos())), "tan" => return Ok(num(x.sin() / x.cos())),
+      "exp" => return Ok(num(x.exp())), "ln" => return Ok(num(x.ln())), "log" => return Ok(num(x.ln() / 10.0.ln())),
+      "abs" => return Ok(num(x.abs())), "sqrt" => return Ok(num(x.sqrt())), "floor" => return Ok(num(x.floor())),
+      "ceil" => return Ok(num(-(-x).floor())), "round" => return Ok(num((x + 0.5).floor())),
+      "num2str" => return Ok(str(show(vs[0]))), "strlen" => return Ok(num(vs[0].s.len().to_f64())),
+      "str2num" => return Ok(num(vs[0].s.to_f64().unwrap_or(F64.NAN))), _ => {},
+    }
+  }
+  Err("unsupported function or arguments " + id)
+}
+
+fn tick(s: Session, n: Int) -> Result[Session, String] {
+  if n < 0 || s.steps + n > s.limit || s.waves.len() > 1024 || s.keys.len() > 4096 {
+    return Err("execution limit exceeded")
+  }
+  Ok(Session { steps: s.steps + n, ..s })
+}
+fn event(s: Session, text: String) -> Result[Session, String] {
+  if s.events.len() >= 4096 || text.len() > 8192 {
+    return Err("window command limit")
+  }
+  Ok(Session { events: s.events.push(text), ..s })
+}
+fn assign(s: Session, name: String, v: Value, global: Bool) -> Session {
+  let key = name.to_lower()
+  if global || s.depth == 0 {
+    let keys = if s.globals.get(key).is_some() { s.keys } else { s.keys.push(key) }
+    Session { keys, globals: s.globals.insert(key, v), ..s }
+  }
+  else { Session { locals: s.locals.insert(key, v), ..s } }
+}
+fn coordinate(x: w.Wave, i: Int) -> Array[Int] {
+  let mut j = i
+  let mut out = [0, 0, 0, 0]
+  for d in 0..<x.shape.len() {
+    out = out.set(d, j % x.shape[d])
+    j = j / x.shape[d]
+  }
+  out
+}
+fn assignment(s: Session, t: Array[String]) -> Result[Session, String] {
+  if t.len() < 2 {
+    return Err("unknown statement " + t.join(" "))
+  }
+  let mut k = 1
+  while k < t.len() && t[k].starts_with("[") { k += 1 }
+  if k >= t.len() || !["=", "+=", "-=", "*=", "/=", "++", "--"].contains(t[k]) {
+    return Err("unsupported statement " + t[0])
+  }
+  let op = t[k]
+  let rhs = if op == "++" || op == "--" { ["1"] } else { t.slice(k + 1, t.len()).unwrap() }
+  let id = t[0].to_lower()
+  let j = idx(s, t[0])
+  if j < 0 || s.locals.get(id).is_some() {
+    if k > 1 || s.locals.get(id).is_none() && s.globals.get(id).is_none() {
+      return Err("undeclared name " + id)
+    }
+    let mut v = calc(s, rhs, 0)?
+    if op != "=" { v = binary(calc(s, [id], 0)?, op.substring(0, 1).unwrap(), v)? }
+    return Ok(assign(s, id, v, s.locals.get(id).is_none()))
+  }
+  let wave = s.waves[j]
+  if wave.kind >= 128 || wave.kind % 2 != 0 {
+    return Err("assignment requires a real or text wave")
+  }
+  let n = w.count(wave.shape)?
+  let mut begin = 0
+  let mut end = n
+  let mut indexes: Array[Int] = []
+  let mut slice = false
+  if k > 1 {
+    if k - 1 != wave.shape.len() {
+      return Err("wrong number of subscripts")
+    }
+    for d in 1..<k {
+      let expr = inner(t[d])
+      if expr == "" || expr == "*" {
+        indexes = indexes.push(-1)
+        slice = true
+      } else {
+        let pos = integer(value(s, expr)?)?
+        if pos < 0 || pos >= wave.shape[d - 1] {
+          return Err("invalid index")
+        }
+        indexes = indexes.push(pos)
+      }
+    }
+    if !slice {
+      begin = w.index(wave.shape, indexes)?
+      end = begin + 1
+    }
+  }
+  let out = tick(s, end - begin)?
+  let list = if rhs.len() == 1 && rhs[0].starts_with("{") { lex(inner(rhs[0]), ",")? } else { [] }
+  if !list.is_empty() && list.len() != end - begin {
+    return Err("initializer length mismatch")
+  }
+  let mut real = wave.real
+  let mut text = wave.text
+  let axis = w.axis(wave, 0)
+  for i in begin..<end {
+    let coord = coordinate(wave, i)
+    let mut selected = true
+    if slice {
+      for j in 0..<indexes.len() { if indexes[j] >= 0 && indexes[j] != coord[j] { selected = false } }
+    }
+    if selected {
+      let scope = Session { coord, point: i, axis: axis.origin + axis.step * coord[0].to_f64(), ..s }
+      let mut v = if list.is_empty() { calc(scope, rhs, 0)? } else { value(scope, list[i - begin])? }
+      if op != "=" { v = binary(point(wave, i)?, op.substring(0, 1).unwrap(), v)? }
+      if wave.kind == 0 { text = text.set(i, show(v)) } else { real = real.set(i, number(v)?) }
+    }
+  }
+  let changed = w.Wave { real, text, ..wave }
+  w.validate(changed)?
+  Ok(Session { waves: s.waves.set(j, changed), ..out })
+}
+
+fn make(s: Session, rest: String) -> Result[Session, String] {
+  let mut tail = rest.trim()
+  let mut overwrite = false
+  let mut kind = 2
+  let mut unsigned = false
+  let mut shape = [128]
+  while tail.starts_with("/") {
+    let next = tail.substring(1, tail.len()).unwrap()
+    let flag = next.split("/")[0].split_whitespace()
+    if flag.is_empty() {
+      return Err("invalid Make flag")
+    }
+    let mut part = flag[0]
+    if part.to_lower().starts_with("n=(") {
+      let close = next.split(")")[0]
+      part = close + ")"
+    }
+    if part.len() > next.len() {
+      return Err("bad Make dimensions")
+    }
+    tail = next.substring(part.len(), next.len()).unwrap().trim()
+    let f = part.to_lower()
+    if f == "o" { overwrite = true }
+    else if f == "d" { kind = 4 }
+    else if f == "s" || f == "r" {}
+    else if f == "t" { kind = 0 }
+    else if f == "b" { kind = 8 }
+    else if f == "w" { kind = 16 }
+    else if f == "i" { kind = 32 }
+    else if f == "u" { unsigned = true }
+    else if f.starts_with("n=") {
+      let dims = part.substring(2, part.len()).unwrap()
+      let sizes = if dims.starts_with("(") { inner(dims) } else { dims }
+      shape = []
+      for d in lex(sizes, ",")? { shape = shape.push(integer(value(s, d)?)?) }
+    } else {
+      return Err("unsupported Make flag " + part)
+    }
+  }
+  if unsigned {
+    if kind < 8 {
+      return Err("expected integer type")
+    }
+    kind += 64
+  }
+  let mut out = s
+  let defs = lex(tail, ",")?
+  if defs.is_empty() {
+    return Err("missing Make target")
+  }
+  for def in defs {
+    let t = lex(def, "")?
+    if t.is_empty() {
+      return Err("missing wave")
+    }
+    let name = path(s, t[0])
+    let mut dims = shape
+    if t.len() == 3 && t[2].starts_with("{") && !rest.to_lower().contains("/n=") { dims = [lex(inner(t[2]), ",")?.len()] }
+    let n = w.count(dims)?
+    out = tick(out, n)?
+    let mut axes: Array[w.Axis] = []
+    for d in dims { axes = axes.push(w.Axis { .. }) }
+    let mut real: Array[F64] = []
+    let mut text: Array[String] = []
+    for i in 0..<n { if kind == 0 { text = text.push("") } else { real = real.push(0.0) } }
+    let wave = w.Wave { name, shape: dims, kind, real, text, axes, .. }
+    out = Session { waves: itx.put(out.waves, wave, overwrite)?, ..out }
+    if t.len() > 1 { out = assignment(out, t)? }
+  }
+  Ok(out)
+}
+
+fn operation(line: String) -> String {
+  let words = line.split_whitespace()
+  if words.is_empty() {
+    return ""
+  }
+  words[0].split("/")[0].split("(")[0].to_lower()
+}
+fn after(line: String, op: String) -> String { line.substring(op.len(), line.len()).unwrap_or("").trim() }
+fn step(s: Session, line: String) -> Result[Session, String] {
+  let op = operation(line)
+  let rest = after(line, op)
+  if op == "" || ["silent", "pauseupdate", "doupdate"].contains(op) || line.starts_with("#pragma") {
+    return Ok(s)
+  }
+  if op == "return" {
+    let answer = if rest == "" { num(0.0) } else { value(s, rest)? }
+    return Ok(Session { flow: "return", answer, ..s })
+  }
+  if op == "break" || op == "continue" {
+    return Ok(Session { flow: op, ..s })
+  }
+  if op == "abort" {
+    return Err("Abort " + rest)
+  }
+  if op == "print" {
+    if s.output.len() >= 1024 {
+      return Err("output limit")
+    }
+    let mut items: Array[String] = []
+    for expr in lex(rest, ",")? { items = items.push(show(value(s, expr)?)) }
+    return Ok(Session { output: s.output.push(items.join("\t")), ..s })
+  }
+  if op == "variable" || op == "string" || op == "nvar" || op == "svar" {
+    let global = rest.to_lower().starts_with("/g")
+    let defs = if global { after(rest, "/g") } else { rest }
+    let mut out = s
+    for def in lex(defs, ",")? {
+      let fields = lex(def, "")?
+      if fields.is_empty() {
+        return Err("missing variable name")
+      }
+      let id = fields[0].to_lower()
+      if op == "nvar" || op == "svar" {
+        if fields.len() != 1 || s.globals.get(id).is_none() {
+          return Err("unknown global " + id)
+        }
+      } else if fields.len() == 1 {
+        if out.locals.get(id).is_none() { out = assign(out, id, if op == "string" { str("") } else { num(0.0) }, global) }
+      } else if fields[1] == "=" {
+        out = assign(out, id, calc(out, fields.slice(2, fields.len()).unwrap(), 0)?, global)
+      } else {
+        return Err("bad declaration")
+      }
+    }
+    return Ok(out)
+  }
+  if op == "wave" {
+    let mut refs = s.refs
+    for def in lex(rest, ",")? {
+      let parts = def.split("=")
+      let id = parts[0].trim()
+      let target = lookup(s, parts[parts.len() - 1].trim())?
+      refs = refs.insert(id.to_lower(), target.name)
+    }
+    return Ok(Session { refs, ..s })
+  }
+  if op == "make" {
+    return make(s, rest)
+  }
+  if op == "setdatafolder" || op == "newdatafolder" {
+    let t = itx.tokens(line, false)?
+    if t.len() != 2 || t[1].contains("$") {
+      return Err("literal folder required")
+    }
+    if op == "newdatafolder" && !t[0].to_lower().contains("/s") {
+      return Ok(s)
+    }
+    let mut folder = itx.resolve(s.folder, t[1])
+    if folder != "" && !folder.ends_with(":") { folder += ":" }
+    return Ok(Session { folder, ..s })
+  }
+  if ["duplicate", "rename", "killwaves", "setscale", "setdimlabel", "note", "setformula"].contains(op) {
+    let mut t = itx.tokens(line, false)?
+
+    if t.len() >= 2 && t[1].starts_with("/") { t = [t[0] + t[1]].concat(t.slice(2, t.len()).unwrap()) }
+    let start = if op == "setscale" { 5 } else { if op == "setdimlabel" { 4 } else { 1 } }
+    if op == "setscale" && t.len() >= 6 {
+      for i in 2..<4 { t = t.set(i, show(value(s, t[i])?)) }
+    }
+    for i in start..<t.len() {
+      if i == start || !["note", "setformula"].contains(op) {
+        let id = t[i].to_lower()
+        if s.refs.get(id).is_some() { t = t.set(i, "root:" + s.refs.get(id).unwrap()) }
+      }
+    }
+    let xs = itx.apply_command(s.waves, t, s.folder)?
+    let mut next = Session { waves: xs, ..s }
+    if op == "duplicate" && t.len() >= 3 { next = tick(next, w.count(lookup(next, t[2])?.shape)?)? }
+    if op == "setformula" { next = Session { diagnostics: s.diagnostics.push("Formula retained without dependency tracking"), ..next } }
+    return Ok(next)
+  }
+  if op == "differentiate" || op == "integrate" {
+    let parts = rest.replace("/DEST=", "/dest=").split("/dest=")
+    let x = lookup(s, parts[0].trim())?
+    if x.shape.len() != 1 || x.real.len() < 2 || x.kind != 2 && x.kind != 4 {
+      return Err("expected 1D floating point wave")
+    }
+    let dx = w.axis(x, 0).step
+    if dx == 0.0 {
+      return Err("zero sample interval")
+    }
+    let mut ys: Array[F64] = []
+    let mut sum = 0.0
+    for i in 0..<x.real.len() {
+      if op == "integrate" {
+        if i > 0 { sum += (x.real[i] + x.real[i - 1]) * dx / 2.0 }
+        ys = ys.push(sum)
+      } else {
+        let lo = if i == 0 { 0 } else { i - 1 }
+        let hi = if i + 1 == x.real.len() { i } else { i + 1 }
+        ys = ys.push((x.real[hi] - x.real[lo]) / (dx * (hi - lo).to_f64()))
+      }
+    }
+    let name = if parts.len() == 2 { path(s, parts[1].trim()) } else { x.name }
+    let y = w.Wave { name, real: ys, unit: "", ..x }
+    return Ok(Session { waves: itx.put(s.waves, y, true)?, ..tick(s, ys.len())? })
+  }
+  if op == "wavestats" {
+    let name = if rest.to_lower().starts_with("/q") { after(rest, "/q") } else { rest }
+    let x = lookup(s, name)?
+    if x.real.is_empty() || !x.imag.is_empty() {
+      return Err("expected real wave")
+    }
+    let mut out = tick(s, x.real.len())?
+    let mut n = 0.0
+    let mut avg = 0.0
+    let mut ss = 0.0
+    let mut sum = 0.0
+    let mut low = F64.INFINITY
+    let mut high = F64.NEG_INFINITY
+    let mut minpos = 0
+    let mut maxpos = 0
+    for i in 0..<x.real.len() {
+      let v = x.real[i]
+      if !v.is_nan() && !v.is_infinite() {
+        n += 1.0
+        let diff = v - avg
+        avg += diff / n
+        ss += diff * (v - avg)
+        sum += v
+        if v < low { low = v
+          minpos = i
+        }
+        if v > high { high = v
+          maxpos = i
+        }
+      }
+    }
+    if n == 0.0 {
+      return Err("no finite points")
+    }
+    let axis = w.axis(x, 0)
+    let sd = if n > 1.0 { (ss / (n - 1.0)).sqrt() } else { F64.NAN }
+    let keys = ["v_npnts", "v_sum", "v_avg", "v_mean", "v_sdev", "v_sem", "v_min", "v_max", "v_minloc", "v_maxloc"]
+    let values = [n, sum, avg, avg, sd, sd / n.sqrt(), low, high, axis.origin + axis.step * minpos.to_f64(), axis.origin + axis.step * maxpos.to_f64()]
+    for k in 0..<keys.len() { out = assign(out, keys[k], num(values[k]), false) }
+    return Ok(out)
+  }
+  if ["display", "appendtograph", "appendimage", "edit", "appendtotable", "newlayout", "layout", "append", "appendtolayout", "appendlayoutobject", "newpanel", "newnotebook", "notebook", "setaxis", "modifygraph", "modifytable", "modifyimage", "label", "textbox", "legend", "dowindow", "movewindow", "layoutpageaction", "modifylayout", "groupbox", "button", "checkbox", "setvariable", "popupmenu", "titlebox", "slider", "listbox", "valdisplay", "drawline", "drawrect", "drawtext", "setdrawenv", "setdrawlayer", "controlupdate", "killwindow"].contains(op) {
+    return event(s, line)
+  }
+  if function(s, op) >= 0 && rest.starts_with("(") && rest.ends_with(")") {
+    return call(s, op, lex(inner(rest), ",")?)
+  }
+  assignment(s, lex(line, "")?)
+}
+
+struct Line { op: String, code: String, row: Int }
+fn lines(body: Array[String], first: Int) -> Array[Line] {
+  let mut out: Array[Line] = []
+  let mut joined = ""
+  for i in 0..<body.len() {
+    let text = joined + body[i].trim()
+    if text.ends_with("\\") {
+      joined = text.substring(0, text.len() - 1).unwrap() + " "
+    } else {
+      joined = ""
+      for code in itx.split_line(text, true) {
+        if code != "" { out = out.push(Line { op: operation(code), code, row: first + i }) }
+      }
+    }
+  }
+  out
+}
+fn branches(list: Array[Line], start: Int, end: Int) -> Result[Array[Int], String] {
+  let mut stack = [list[start].op]
+  let mut result = [start]
+  for i in start + 1..<end {
+    let op = list[i].op
+    let top = stack[stack.len() - 1]
+    if ["endif", "endfor", "endwhile"].contains(op) || op == "while" && top == "do" {
+      if op != "end" + top && !(op == "while" && top == "do") {
+        return Err("mismatched " + op)
+      }
+      stack = stack.take(stack.len() - 1)
+      if stack.is_empty() {
+        return Ok(result.push(i))
+      }
+    } else if ["for", "if", "while", "do"].contains(op) { stack = stack.push(op) }
+    else if stack.len() == 1 && top == "if" && ["else", "elseif"].contains(op) { result = result.push(i) }
+  }
+  Err("unfinished " + list[start].op)
+}
+fn condition(s: Session, line: Line) -> Result[Bool, String] {
+  if line.op == "else" {
+    return Ok(true)
+  }
+  Ok(number(value(s, after(line.code, line.op))?)? != 0.0)
+}
+fn block(state: Session, list: Array[Line], lo: Int, hi: Int, depth: Int) -> Result[Session, String] {
+  if depth > 32 {
+    return Err("block nesting limit")
+  }
+  let mut i = lo
+  let mut s = state
+  while i < hi && s.flow == "" {
+    s = tick(s, 1)?
+    let line = list[i]
+    let op = line.op
+    if ["if", "for", "while", "do"].contains(op) {
+      let edges = branches(list, i, hi)?
+      let stop = edges[edges.len() - 1]
+      if op == "if" {
+        let mut taken = false
+        for j in 0..<edges.len() - 1 {
+          if !taken && condition(s, list[edges[j]])? {
+            s = block(s, list, edges[j] + 1, edges[j + 1], depth + 1)?
+            taken = true
+          }
+        }
+      } else {
+        let mut advance = ""
+        let mut test = after(line.code, op)
+        if op == "for" {
+          let pieces = lex(inner(test), ";")?
+          if pieces.len() != 3 {
+            return Err("expected for(init; test; step)")
+          }
+          s = step(s, pieces[0])?
+          test = pieces[1]
+          advance = pieces[2]
+        }
+        let mut running = true
+        while running {
+          s = tick(s, 1)?
+          if op != "do" && number(value(s, test)?)? == 0.0 { running = false }
+          else {
+            s = block(s, list, i + 1, stop, depth + 1)?
+            if s.flow == "return" {
+              return Ok(s)
+            }
+            if s.flow == "break" { running = false }
+            s = Session { flow: "", ..s }
+            if running && advance != "" { s = step(s, advance)? }
+            if running && op == "do" { running = condition(s, list[stop])? }
+          }
+        }
+      }
+      i = stop + 1
+    } else {
+      match step(s, line.code) {
+        Ok(next) => { s = next },
+        Err(e) => return Err("line " + line.row.to_string() + " " + e),
+      }
+      i += 1
+    }
+  }
+  Ok(s)
+}
+fn call(s: Session, id: String, args: Array[String]) -> Result[Session, String] {
+  let index = function(s, id)
+  if index < 0 {
+    return Err("unknown procedure " + id)
+  }
+  if s.depth >= 16 {
+    return Err("call depth limit")
+  }
+  let f = s.functions[index]
+  let sig = f.declaration.split("(")
+  let params = if sig.len() > 1 { lex(sig[1].split(")")[0], ",")? } else { [] }
+  if args.len() > params.len() {
+    return Err("excess arguments to " + id)
+  }
+  let mut locals: Map[String, Value] = Map.new()
+  let mut refs: Map[String, String] = Map.new()
+  for i in 0..<params.len() {
+    let fields = params[i].trim_matches("[").trim_matches("]").split("=")
+    let words = fields[0].split_whitespace()
+    if words.is_empty() {
+      return Err("bad parameter")
+    }
+    let name = words[words.len() - 1].to_lower()
+    let arg = if i < args.len() { args[i] } else { if fields.len() > 1 { fields[1] } else {
+      return Err("missing " + name)
+    }
+    }
+    if idx(s, arg) >= 0 && s.locals.get(arg.to_lower()).is_none() {
+      refs = refs.insert(name, path(s, arg))
+    } else { locals = locals.insert(name, value(s, arg)?) }
+  }
+  let mut frame = Session { locals, refs, depth: s.depth + 1, flow: "", answer: num(0.0), ..s }
+  if f.kind == "window" { frame = event(frame, f.declaration)? }
+  let list = lines(f.body, f.line + 1)
+  frame = block(frame, list, 0, list.len(), 0)?
+  if frame.flow == "break" || frame.flow == "continue" {
+    return Err("loop control outside loop")
+  }
+  if f.kind == "window" { frame = event(frame, "EndMacro")? }
+  Ok(Session { locals: s.locals, refs: s.refs, depth: s.depth, flow: "", ..frame })
+}
+
+pub fn init(source: String, waves: Array[w.Wave]) -> Session {
+  let globals: Map[String, Value] = Map.new()
+  let refs: Map[String, String] = Map.new()
+  let mut functions: Array[proc.Item] = []
+  let parsed = proc.parse(source)
+  let mut diagnostics: Array[String] = []
+  for name in parsed.includes { diagnostics = diagnostics.push("External include omitted " + name) }
+  for item in parsed.items {
+    if ["function", "macro", "window", "proc"].contains(item.kind) { functions = functions.push(item) }
+  }
+  Session { waves, functions, globals, refs, diagnostics, locals: globals, answer: num(0.0), .. }
+}
+
+// Immutable sessions let a caller discard the entire transaction on error.
+pub fn execute(s: Session, commands: String) -> Result[Session, String] {
+  if commands.len() > 1048576 {
+    return Err("oversized command stream")
+  }
+  let list = lines(commands.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 1)
+  let out = block(Session { flow: "", ..s }, list, 0, list.len(), 0)?
+  if out.flow == "break" || out.flow == "continue" {
+    return Err("loop control outside loop")
+  }
+  Ok(Session { flow: "", ..out })
+}
+pub fn run(source: String, entry: String, waves: Array[w.Wave]) -> Result[Session, String] {
+  let s = init(source, waves)
+  if entry == "" && !s.functions.is_empty() {
+    return call(s, s.functions[0].name, [])
+  }
+  if function(s, entry) >= 0 {
+    return call(s, entry, [])
+  }
+  execute(s, if entry == "" { source } else { entry })
+}
+
+pub fn restore(archive: pack.Archive, encoding: String) -> Result[Session, String] {
+  let mut waves: Array[w.Wave] = []
+  let mut diagnostics: Array[String] = []
+  let entries = match pack.waves_with(archive, encoding) {
+    Ok(xs) => xs,
+    Err(e) => {
+      if e != "invalid dimension labels" {
+        return Err(e)
+      }
+      diagnostics = diagnostics.push("Surplus labels omitted from preview")
+      pack.preview(archive, encoding)?
+    },
+  }
+  for entry in entries {
+    let x = entry.value
+    waves = waves.push(w.Wave { name: entry.folders.push(x.name).join(":"), ..x })
+  }
+  let mut body = ""
+  for script in proc.scripts(archive, if encoding == "auto" { "utf-8" } else { encoding })? { body += script.source + "\n" }
+  let initial = init(body, waves)
+  let mut s = Session { diagnostics: initial.diagnostics.concat(diagnostics), ..initial }
+  for rec in archive.records {
+    if rec.kind == 1 && !rec.superseded {
+      match vars.decode(rec.data, archive.big) {
+        Ok(table) => {
+          for item in table.items {
+            s = assign(s, item.name, if item.kind == 0 { str(item.text) } else { num(item.real) }, true)
+          }
+        },
+        Err(e) => { s = Session { diagnostics: s.diagnostics.push(e), ..s } },
+      }
+    }
+  }
+  for f in s.functions {
+    if f.kind == "window" {
+      match call(s, f.name, []) {
+        Ok(next) => { s = next },
+        Err(e) => {
+          s = Session { diagnostics: s.diagnostics.push(f.name + " (static) " + e), ..s }
+          s = event(s, f.declaration)?
+          for line in lines(f.body, f.line + 1) { s = event(s, line.code)? }
+          s = event(s, "EndMacro")?
+        }
+      }
+    }
+  }
+  Ok(s)
+}
+pub fn budget(s: Session, limit: Int) -> Session { Session { steps: 0, limit, ..s } }
+
+// Read wave declarations and X instructions in file order.
+pub fn exchange(source: String) -> Result[Session, String] {
+  let mut s = init("", [])
+  let mut body = ""
+  let mut overwrite = false
+  let mut signature = false
+  for line in source.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+    let clean = itx.split_line(line, false)[0]
+    let upper = clean.to_upper()
+    if clean != "" {
+      if !signature {
+        if upper != "IGOR" && upper != "﻿IGOR" {
+          return Err("missing IGOR signature")
+        }
+        signature = true
+      } else if body == "" && upper.starts_with("X") {
+        s = execute(s, after(clean, "X"))?
+      } else {
+        if body == "" { overwrite = itx.header(clean)?.overwrite }
+        body += clean + "\n"
+        if upper == "END" {
+          for x in itx.decode("IGOR\n" + body)? {
+            let name = itx.resolve(s.folder, x.name)
+            s = Session { waves: itx.put(s.waves, w.Wave { name, ..x }, overwrite)?, ..s }
+          }
+          body = ""
+        }
+      }
+    }
+  }
+  if !signature || body != "" {
+    return Err("incomplete ITX")
+  }
+  Ok(s)
+}
+
+pub fn legacy_preview(archive: pack.Archive) -> Result[Session, String] {
+  let s = restore(archive, "mac_roman")?
+  Ok(Session { diagnostics: s.diagnostics.push("Invalid UTF-8, assuming MacRoman for preview"), ..s })
+}
+
+pub fn display(s: Session, x: w.Wave) -> Result[Session, String] {
+  if x.kind == 0 {
+    return event(s, "Edit '" + x.name + "'")
+  }
+  if x.shape.len() > 1 {
+    return event(event(s, "Display")?, "AppendImage '" + x.name + "'")
+  }
+  event(s, "Display '" + x.name + "'")
+}

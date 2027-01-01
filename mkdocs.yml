@@ -15,6 +15,7 @@ theme:
     - navigation.footer
 nav:
   - はじめに: index.md
+  - マクロと実験ワークスペース: runtime.md
   - Wave ビューア: viewer.md
   - ノートブックとヘルプ: notebook.md
   - ウィンドウ復元と Igor 連携: restore.md

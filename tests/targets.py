@@ -68,3 +68,28 @@ with tempfile.TemporaryDirectory() as path:
         samples / "log.ifn"
     ).read_bytes().replace(b"Reading: 12", b"Reading: 25")
     print("IFN and IHF OK")
+
+with tempfile.TemporaryDirectory() as path:
+    work = Path(path)
+    for name in ("current.ibw", "check.ipf", "bench.ipf", "session.pxp"):
+        shutil.copy(root / "docs" / "samples" / name, work)
+    project = root / "examples/runtime"
+    shutil.copy(root / "docs/samples/policy.json", work)
+    for target in ("interpreter", "native", "wasm"):
+        output = subprocess.check_output(
+            [
+                "shiki",
+                "run",
+                project,
+                "--frontend",
+                "stage0",
+                "--target",
+                target,
+                "--policy",
+                "policy.json",
+            ],
+            cwd=work,
+            text=True,
+        )
+        assert "shikigor sample OK" in output and "Gain" in output, output
+        print("Igor-free runtime", target, "OK")

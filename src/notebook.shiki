@@ -97,7 +97,7 @@ pub fn topics(book: Book) -> Array[Int] {
 }
 
 // Do not move a compiled help target, object anchor or format run.
-pub fn edit(book: Book, index: Int, replacement: String) -> Result[Book, String] {
+pub fn edit_fixed(book: Book, index: Int, replacement: String) -> Result[Book, String] {
   if index < 0 || index >= book.paragraphs.len() {
     return Err("unknown paragraph")
   }
@@ -182,4 +182,162 @@ pub fn create(sections: Array[Section]) -> Result[Book, String] {
   for at in [446, 458] { header = store32(header, at, rulers + 122) }
   for at in [466, 474, 482, 490, 498, 506, 514, 546, 554] { header = store32(header, at, rulers + 142) }
   decode(header.concat(paragraphs).concat(offsets).concat(b.cut(template, 602, 146)))
+}
+
+// Translate byte positions through a replacement, retaining exact positions
+// in the common prefix and suffix. A deleted run joins the next surviving run.
+fn boundary(data: Array[Int], at: Int, utf: Bool) -> Int {
+  let mut i = at
+  while utf && i > 0 && i < data.len() && data[i] >= 128 && data[i] < 192 { i -= 1 }
+  i
+}
+
+fn patch32(raw: Array[Int], pos: Int, n: Int, big: Bool) -> Array[Int] {
+  let word = b.word(n, 4, big)
+  let mut out = raw
+  for i in 0..<4 { out = out.set(pos + i, word[i]) }
+  out
+}
+
+// Replace one paragraph with one or more lines. Paragraph offsets are
+// absolute, run offsets are relative. The compiled help cache is derived.
+pub fn edit(book: Book, index: Int, replacement: String) -> Result[Book, String] {
+  if index < 0 || index >= book.paragraphs.len() {
+    return Err("unknown paragraph")
+  }
+  let p = book.paragraphs[index]
+  let raw = book.raw
+  let big = book.big
+  if p.offset < 602 || p.offset + 6 + p.length > raw.len() {
+    return Err("invalid paragraph")
+  }
+  let old = b.cut(raw, p.offset + 6, p.length)
+  let mut s = replacement.replace("\r\n", "\r").replace("\n", "\r")
+  if p.text.ends_with("\r") && !s.ends_with("\r") { s += "\r" }
+  if p.text == s {
+    return Ok(book)
+  }
+  let data = document.encode(s, book.encoding)?
+  if data.contains(0) || data.len() > 16777216 {
+    return Err("invalid notebook text")
+  }
+  let utf = book.version == 2
+  let mut prefix = 0
+  while prefix < old.len() && prefix < data.len() && old[prefix] == data[prefix] { prefix += 1 }
+  prefix = boundary(data, prefix, utf)
+  let mut suffix = 0
+  while suffix + prefix < old.len() && suffix + prefix < data.len() && old[old.len() - suffix - 1] == data[data.len() - suffix - 1] { suffix += 1 }
+  while suffix > 0 && boundary(data, data.len() - suffix, utf) != data.len() - suffix { suffix -= 1 }
+  for i in prefix..<old.len() - suffix {
+    if old[i] < 32 && old[i] != 9 && old[i] != 13 {
+      return Err("cannot replace an object marker")
+    }
+  }
+  for i in prefix..<data.len() - suffix {
+    if data[i] < 32 && data[i] != 9 && data[i] != 13 {
+      return Err("unsupported control character")
+    }
+  }
+  let mut mapped: Array[Int] = []
+  for r in p.runs {
+    if r.start > p.length {
+      return Err("invalid format run")
+    }
+    let mut at = r.start
+    if at > prefix {
+      if at >= old.len() - suffix { at += data.len() - old.len() }
+      else { at = prefix + (at - prefix) * (data.len() - prefix - suffix) / (old.len() - prefix - suffix) }
+    }
+    mapped = mapped.push(boundary(data, at, utf))
+  }
+  let mut ends: Array[Int] = []
+  for i in 0..<data.len() { if data[i] == 13 { ends = ends.push(i + 1) } }
+  if !s.ends_with("\r") || !p.text.ends_with("\r") { ends = ends.push(data.len()) }
+  if ends.len() > 65535 || ends.len() > 1 && p.index_flags != 0 {
+    return Err("cannot split an anchored paragraph")
+  }
+  let ix = b.uint(raw, 422, 4, big)
+  let styles = b.uint(raw, 430, 4, big)
+  let end = if index + 1 < book.paragraphs.len() { book.paragraphs[index + 1].offset } else { ix }
+  let mut chunk: Array[Int] = []
+  let mut entries: Array[Int] = []
+  let mut start = 0
+  let mut run = 0
+  for j in 0..<ends.len() {
+    let stop = ends[j]
+    let n = stop - start
+    if n > 65535 {
+      return Err("paragraph exceeds 65535 bytes")
+    }
+    let mut attrs: Array[Int] = []
+    let mut last = -1
+    if j > 0 && run > 0 && (run == mapped.len() || mapped[run] > start) {
+      for v in b.cut(raw, p.offset + 6 + p.length + p.length % 2 + (run - 1) * 18, 18) { attrs = attrs.push(v) }
+      attrs = attrs.set(0, 0).set(1, 0)
+    }
+    while run < mapped.len() && (mapped[run] < stop || j == ends.len() - 1) {
+      let at = mapped[run] - start
+      if at < 0 || at > n {
+        return Err("invalid format offset")
+      }
+      if at == last { attrs = attrs.take(attrs.len() - 18) }
+      for v in b.word(at, 2, big) { attrs = attrs.push(v) }
+      for v in b.cut(raw, p.offset + 6 + p.length + p.length % 2 + run * 18 + 2, 16) { attrs = attrs.push(v) }
+      last = at
+      run += 1
+    }
+    if attrs.len() > 65535 {
+      return Err("too many format runs")
+    }
+    for v in b.word(p.index_flags * 268435456 + p.offset + chunk.len(), 4, big) { entries = entries.push(v) }
+    for value in [n, attrs.len(), p.flags] {
+      for v in b.word(value, 2, big) { chunk = chunk.push(v) }
+    }
+    for k in start..<stop { chunk = chunk.push(data[k]) }
+    if n % 2 == 1 { chunk = chunk.push(0) }
+    for v in attrs { chunk = chunk.push(v) }
+    start = stop
+  }
+  let delta = chunk.len() - (end - p.offset)
+  let shift = delta + entries.len() - 4
+  if ix + delta >= 268435456 {
+    return Err("notebook offset overflow")
+  }
+  let mut header = raw.take(602)
+  let cache = b.uint(raw, 530, 4, big)
+  let size = b.uint(raw, 534, 4, big)
+  if size > 0 && (cache < styles + b.uint(raw, 434, 4, big) || cache + size > raw.len()) {
+    return Err("bad help index")
+  }
+  for at in [430, 446, 458, 466, 474, 482, 490, 498, 506, 514, 522, 538, 546, 554] {
+    let addr = b.uint(raw, at, 4, big)
+    if addr != 0 {
+      if addr < styles || addr > raw.len() || addr > cache && addr < cache + size {
+        return Err("invalid notebook section")
+      }
+      let remove = if addr >= cache + size { size } else { 0 }
+      header = patch32(header, at, addr + shift - remove, big)
+    }
+  }
+  header = patch32(header, 530, 0, big)
+  header = patch32(header, 534, 0, big)
+  header = patch32(header, 422, ix + delta, big)
+  header = patch32(header, 442, ix + delta - b.uint(raw, 438, 4, big), big)
+  let count = book.paragraphs.len() + ends.len() - 1
+  header = patch32(header, 426, count * 4, big)
+  if ends.len() > 1 { header = patch32(header, 22, count, big) }
+  // Clear the editor's old selection if its endpoints could be stale.
+  if data.len() != old.len() || ends.len() > 1 {
+    for i in 146..<194 { header = header.set(i, 0) }
+  }
+  let mut offsets = b.cut(raw, ix, 4 * index)
+  for v in entries { offsets = offsets.push(v) }
+  for i in index + 1..<book.paragraphs.len() {
+    let entry = b.uint(raw, ix + 4 * i, 4, big)
+    for v in b.word(entry + delta, 4, big) { offsets = offsets.push(v) }
+  }
+  let mut out = header.concat(b.cut(raw, 602, p.offset - 602)).concat(chunk).concat(b.cut(raw, end, ix - end)).concat(offsets)
+  if size > 0 { out = out.concat(b.cut(raw, styles, cache - styles)).concat(b.cut(raw, cache + size, raw.len() - cache - size)) }
+  else { out = out.concat(b.cut(raw, styles, raw.len() - styles)) }
+  decode_with(out, book.encoding)
 }

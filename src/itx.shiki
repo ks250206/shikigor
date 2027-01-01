@@ -6,7 +6,7 @@ import wave as w
 fn separator() -> String { Char.from_int(0).unwrap().to_string() }
 
 // Split outside quotes only. Parenthesized dimensions stay together.
-fn tokens(line: String, header: Bool) -> Result[Array[String], String] {
+pub fn tokens(line: String, header: Bool) -> Result[Array[String], String] {
   let mut result: Array[String] = []
   let mut field = ""
   let mut quote = ""
@@ -63,9 +63,9 @@ fn decimal(x: F64) -> String {
   x.to_string()
 }
 
-struct Header { overwrite: Bool, kind: Int, shape: Array[Int], names: Array[String] }
+pub struct Header { pub overwrite: Bool, kind: Int, shape: Array[Int], names: Array[String] }
 
-fn header(line: String) -> Result[Header, String] {
+pub fn header(line: String) -> Result[Header, String] {
   let t = tokens(line, true)?
   if t.is_empty() || t[0].to_upper() != "WAVES" {
     return Err("expected WAVES")
@@ -257,7 +257,7 @@ pub fn split_line(line: String, commands: Bool) -> Array[String] {
   out.push(part.trim())
 }
 
-fn resolve(folder: String, name: String) -> String {
+pub fn resolve(folder: String, name: String) -> String {
   if name.to_lower().starts_with("root:") {
     return name.substring(5, name.len()).unwrap()
   }
@@ -277,7 +277,7 @@ fn resolve(folder: String, name: String) -> String {
   prefix + rest
 }
 
-fn find(xs: Array[w.Wave], name: String) -> Int {
+pub fn find(xs: Array[w.Wave], name: String) -> Int {
   for i in 0..<xs.len() {
     if xs[i].name.to_lower() == name.to_lower() {
       return i
@@ -286,7 +286,7 @@ fn find(xs: Array[w.Wave], name: String) -> Int {
   -1
 }
 
-fn put(xs: Array[w.Wave], x: w.Wave, overwrite: Bool) -> Result[Array[w.Wave], String] {
+pub fn put(xs: Array[w.Wave], x: w.Wave, overwrite: Bool) -> Result[Array[w.Wave], String] {
   let i = find(xs, x.name)
   if i < 0 {
     return Ok(xs.push(x))
@@ -297,7 +297,7 @@ fn put(xs: Array[w.Wave], x: w.Wave, overwrite: Bool) -> Result[Array[w.Wave], S
   Err("duplicate wave name")
 }
 
-fn apply_command(xs: Array[w.Wave], cmd: Array[String], folder: String) -> Result[Array[w.Wave], String] {
+pub fn apply_command(xs: Array[w.Wave], cmd: Array[String], folder: String) -> Result[Array[w.Wave], String] {
   let op = cmd[0].to_lower()
   if op == "rename" || op == "duplicate" || op == "duplicate/o" {
     if cmd.len() != 3 {

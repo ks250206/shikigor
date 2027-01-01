@@ -24,6 +24,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Build the embedded Shiki runtime
+        run: |
+          archive=shiki-0.14.3-x86_64-unknown-linux-gnu.zip
+          curl -fsSL --retry 3 "https://github.com/ks250206/shiki-lang/releases/download/v0.14.3/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "e2082277c045bcc45dc8e8f962166479e806009669a1e4b276796da3272549c4  $RUNNER_TEMP/$archive" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/${archive%.zip}/shiki" build examples/web --target js --frontend stage0 -o docs/assets/shiki.mjs
       - name: Build and smoke-test the optional Python CLI
         run: |
           python -m pip wheel --no-deps . -w dist
@@ -35,10 +42,12 @@ jobs:
           shikigor pack parts rebuilt.pxp
           cmp docs/samples/lab.pxp rebuilt.pxp
           shikigor validate docs/samples/compiled.ihf
+          shikigor run docs/samples/bench.ipf results --entry Demo
+          shikigor gui docs/samples/bench.ipf dist/lab.html --entry Demo
           shikigor validate docs/samples/session.pxp
           cp docs/samples/{lab.pxp,session.pxp,log.ifn,compiled.ihf} dist/
           cd dist
-          sha256sum *.whl *.pxp *.ifn *.ihf > SHA256SUMS.txt
+          sha256sum lab.html *.whl *.pxp *.ifn *.ihf > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -58,4 +67,4 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release upload "$TAG" ./*.whl ./*.pxp ./*.ifn ./*.ihf ./SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" ./lab.html ./*.whl ./*.pxp ./*.ifn ./*.ihf ./SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"

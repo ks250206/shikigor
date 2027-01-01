@@ -1,0 +1,32 @@
+import shikigor.runtime as rt
+
+@test fn execute_macro() {
+  let source = "Function Square(v)\rVariable v\rreturn v^2\rEnd\rMacro Demo(n)\rVariable n\rMake/O/D/N=(n) data\rdata=Square(p+1)\rVariable i,total=0\rfor(i=0;i<n;i+=1)\rif(i==1)\rcontinue\rendif\rtotal+=data[i]\rendfor\rPrint \"total\",total\rDisplay data\rReturn total\rEndMacro"
+  let s = rt.run(source, "Demo(4)", []).unwrap()
+  assert s.waves[0].real == [1.0, 4.0, 9.0, 16.0]
+  assert s.answer.n == 26.0 && s.events == ["Display data"]
+}
+@test fn control() {
+  let s = rt.run("Variable i=0\ndo\ni+=1\nwhile(i<3)\nwhile(i<5)\ni++\nendwhile\nreturn i", "", []).unwrap()
+  assert s.answer.n == 5.0
+  assert rt.execute(rt.budget(s, 25), "while(1)\nendwhile").is_err()
+  assert rt.execute(s, "LoadWave/T \"some.itx\"").is_err()
+  assert rt.execute(s, "Execute \"foo\"").is_err()
+}
+@test fn multidim() {
+  let s = rt.run("Make/O/D/N=(2,3) a=p+q*5\nSetScale/P x,1,0.5,\"s\",a\nDuplicate/O a,b\nb[0][2]+=1\nWaveStats/Q b\nreturn V_max", "", []).unwrap()
+  assert s.waves[0].real == [0.0, 1.0, 5.0, 6.0, 10.0, 11.0] && s.answer.n == 11.0
+}
+
+@test fn operations() {
+  let s = rt.run("Make/O/I/N=(2,3) a=p+q\na[][1]=23\nMake/D y={2,4,6}\nSetScale/P x,0,2,\"s\",y\nDifferentiate y /DEST=dy\nIntegrate y /DEST=area\nWaveStats/Q y\nreturn V_sdev", "", []).unwrap()
+  assert s.answer.n == 2.0
+  assert s.waves[0].real == [0.0, 1.0, 23.0, 23.0, 2.0, 3.0]
+  assert s.waves[2].real == [1.0, 1.0, 1.0]
+  assert s.waves[3].real == [0.0, 6.0, 16.0]
+}
+@test fn itx_order() {
+  let s = rt.exchange("IGOR\nWAVES/D y\nBEGIN\n4\nEND\nX Duplicate y,copy; y*=2; Display y\nWAVES/O y\nBEGIN\n3\nEND\nX Print copy[0]").unwrap()
+  assert s.waves[0].real == [3.0] && s.waves[1].real == [4.0]
+  assert s.output.len() == 1 && s.events.len() == 1
+}

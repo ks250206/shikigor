@@ -32,3 +32,7 @@
 #book #replace{width:60%}
 #book #update{color:white;background:#00695c;border-radius:.24rem;padding:.34rem .7rem;cursor:pointer}
 #book #update:disabled{opacity:.55;cursor:default}
+#book textarea{border:1px solid #95b9b5;font:inherit;padding:.45rem;background:white;border-radius:.25rem;vertical-align:middle;resize:vertical}
+#book #undo{color:#00695c;cursor:pointer;padding:.4rem}
+#book #undo:disabled{opacity:.5}
+#book #replace{width:100%;margin:.5rem 0}
