@@ -32,7 +32,7 @@ async fn read(r: FileReader) -> Result[Array[F64], String] effects { Async, File
 
 ## マクロと操作可能な HTML
 
-[run と gui の使い方](runtime.md) を参照してください。リリースの wheel にはコンパイル済み Shiki モジュールが入っています。ソースから使う場合は `shiki build examples/web --target js --frontend stage0 -o docs/assets/shiki.mjs` で生成できます。
+[run と gui の使い方](runtime.md) を参照してください。リリースの wheel にはコンパイル済み Shiki モジュールが入っています。ソースから使う場合は `shiki build examples/web --target js -o docs/assets/shiki.mjs` で生成できます。
 
 ## 拡張 CLI を導入する
 

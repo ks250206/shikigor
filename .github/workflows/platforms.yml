@@ -10,10 +10,10 @@ jobs:
         include:
           - os: macos-latest
             arch: aarch64-apple-darwin
-            sha: f8743441d6699fd4999dd38b4e3e44c4f5968888086c24e75f28764b2aa81e83
+            sha: 16c7e0b4a02a08452c565ceb907d776edbde0f75a616090e0533b93023f6e6ca
           - os: windows-latest
             arch: x86_64-pc-windows-msvc
-            sha: 851044250a167b1e175e61ca0f7cbca8ae8858de92eeeeb374faab6e5d1df80b
+            sha: 2db7951892b9f52a8aeb527dcb2e87c210217b2891be155e10baf06f31f459a2
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -22,9 +22,9 @@ jobs:
         run: |
           import hashlib, pathlib, os, subprocess, zipfile
           from urllib.request import urlretrieve
-          name="shiki-0.14.3-${{ matrix.arch }}.zip"
+          name="shiki-0.15.2-${{ matrix.arch }}.zip"
           path=pathlib.Path(os.environ["RUNNER_TEMP"])/name
-          urlretrieve("https://github.com/ks250206/shiki-lang/releases/download/v0.14.3/"+name,path)
+          urlretrieve("https://github.com/ks250206/shiki-lang/releases/download/v0.15.2/"+name,path)
           assert hashlib.sha256(path.read_bytes()).hexdigest()=="${{ matrix.sha }}"
           with zipfile.ZipFile(path) as z: z.extractall(path.parent)
           cli=next((path.parent/path.stem).rglob("shiki.exe" if os.name=="nt" else "shiki"))

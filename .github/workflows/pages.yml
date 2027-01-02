@@ -18,17 +18,17 @@ jobs:
           python-version: '3.12'
       - name: Install Shiki
         run: |
-          archive=shiki-0.14.3-x86_64-unknown-linux-gnu.zip
-          curl -fsSL --retry 3 "https://github.com/ks250206/shiki-lang/releases/download/v0.14.3/$archive" -o "$RUNNER_TEMP/$archive"
+          archive=shiki-0.15.2-x86_64-unknown-linux-gnu.zip
+          curl -fsSL --retry 3 "https://github.com/ks250206/shiki-lang/releases/download/v0.15.2/$archive" -o "$RUNNER_TEMP/$archive"
           cd "$RUNNER_TEMP"
-          echo "e2082277c045bcc45dc8e8f962166479e806009669a1e4b276796da3272549c4  $archive" | sha256sum -c -
+          echo "1d0267dce122ad89c2c5f93e027d6d1f836d62ff78d3d51b2ace87492a6845ce  $archive" | sha256sum -c -
           unzip -q "$archive"
           echo "$RUNNER_TEMP/${archive%.zip}" >> "$GITHUB_PATH"
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: python -m pip install igor2==0.5.17 igorwriter==0.7.1 numpy==2.3.5 mkdocs-material==9.8.3
-      - run: shiki build examples/web --target js --frontend stage0 -o docs/assets/shiki.mjs
+      - run: shiki build examples/web --target js -o docs/assets/shiki.mjs
       - run: python -m pip install ".[science]" hypothesis playwright
       - run: shiki test --frontend stage0
       - run: cd integrations/jiku && shiki lock && shiki test --frontend stage0

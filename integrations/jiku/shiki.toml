@@ -5,4 +5,4 @@ edition = "2026"
 
 [dependencies]
 shikigor = { path = "../.." }
-jiku = { git = "https://github.com/ks250206/jiku.git", rev = "f5c885a2b392696394919f90ddf8b6680dd3bb3d" }
+jiku = { git = "https://github.com/ks250206/jiku.git", rev = "c0644ea8e40a0b12d3cc1b368aa5a4d9f44e072d" }

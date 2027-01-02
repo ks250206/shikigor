@@ -45,7 +45,7 @@ IBW の decode、encode_order、encode_legacy、packed の waves、variables の
 shiki test --frontend stage0
 python -m pip install igor2==0.5.17 igorwriter==0.7.1 numpy==2.3.5
 python tests/interop.py
-shiki build examples/web --target js --frontend stage0 -o docs/assets/shiki.mjs
+shiki build examples/web --target js -o docs/assets/shiki.mjs
 node tests/web.mjs
 ~~~
 

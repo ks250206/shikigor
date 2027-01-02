@@ -6,7 +6,7 @@
       "name": "shikigor_jiku",
       "version": "0.4.0",
       "source": "root",
-      "sha256": "4816cc1f6a29724529498cbac99e90dc5d85501840ab6fd7af4cd59b114eb854",
+      "sha256": "f26b67ddf1b2579785b73d97eaadd61f0eeb7c803ab1a14feac44c2ddb712246",
       "license": null,
       "effects": [],
       "dependencies": {
@@ -20,7 +20,7 @@
       "source": "git",
       "sha256": "bbce7e04292e4d067740951674a0f5767f70498fa9cf987686189a7c7dd17bd9",
       "git": "https://github.com/ks250206/jiku.git",
-      "rev": "f5c885a2b392696394919f90ddf8b6680dd3bb3d",
+      "rev": "c0644ea8e40a0b12d3cc1b368aa5a4d9f44e072d",
       "license": null,
       "effects": [],
       "dependencies": {}
